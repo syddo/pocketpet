@@ -1,0 +1,11 @@
+[package]
+name = "pet-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "pet-app"
+path = "src/main.rs"
+
+[dependencies]
+macroquad = "=0.4.16"
