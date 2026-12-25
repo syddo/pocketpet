@@ -7,7 +7,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::pet::Pet;
+use crate::pet::{Pet, SavedPet};
 use crate::species::{Species, MAX_STAT, MIN_STAT};
 
 /// The only save version this build can read or write.
@@ -109,16 +109,16 @@ pub fn deserialize_pet(json: &str) -> Result<Pet, SaveError> {
             "a rehomed pet cannot have an active sitter".to_owned(),
         ));
     }
-    Ok(Pet::from_save_parts(
-        data.species,
-        data.fullness,
-        data.happiness,
-        data.cleanliness,
-        data.health,
-        data.rehomed,
-        data.sitter_started_at,
-        data.last_simulated,
-    ))
+    Ok(Pet::from_saved(SavedPet {
+        species: data.species,
+        fullness: data.fullness,
+        happiness: data.happiness,
+        cleanliness: data.cleanliness,
+        health: data.health,
+        rehomed: data.rehomed,
+        sitter_started_at: data.sitter_started_at,
+        last_simulated: data.last_simulated,
+    }))
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{Local, TimeZone};
+use chrono::Local;
 use pet_core::{deserialize_pet, serialize_pet, Pet, DOG};
 
 /// File name inside the OS app-data folder.
@@ -56,7 +56,7 @@ pub struct LoadOutcome {
     pub save_blocked: bool,
 }
 
-fn new_pet_outcome(now: i64, offset: i32) -> LoadOutcome {
+fn new_pet_outcome(now: i64) -> LoadOutcome {
     LoadOutcome {
         pet: Pet::new(DOG, now),
         message: None,
@@ -73,7 +73,7 @@ pub fn load(dir: &Path, now: i64, offset: i32) -> LoadOutcome {
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) if err.kind() == ErrorKind::NotFound => {
-            return new_pet_outcome(now, offset);
+            return new_pet_outcome(now);
         }
         Err(err) => {
             return LoadOutcome {

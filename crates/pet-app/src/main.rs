@@ -86,7 +86,7 @@ async fn main() {
     // Intercept window close so the exit save runs before quitting.
     prevent_quit();
     let (now, offset) = now_unix_and_offset();
-    let mut outcome = match app_data_dir() {
+    let outcome = match app_data_dir() {
         Some(dir) => load(&dir, now, offset),
         None => storage::LoadOutcome {
             pet: pet_core::Pet::new(pet_core::DOG, now),

@@ -62,6 +62,20 @@ pub struct Pet {
     last_simulated: i64,
 }
 
+/// The validated fields of a save, bundled so `Pet::from_saved` takes
+/// one argument. Only `save::deserialize_pet` builds this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SavedPet {
+    pub(crate) species: Species,
+    pub(crate) fullness: i32,
+    pub(crate) happiness: i32,
+    pub(crate) cleanliness: i32,
+    pub(crate) health: i32,
+    pub(crate) rehomed: bool,
+    pub(crate) sitter_started_at: Option<i64>,
+    pub(crate) last_simulated: i64,
+}
+
 impl Pet {
     pub fn new(species: Species, now: i64) -> Self {
         Self {
@@ -79,25 +93,16 @@ impl Pet {
 
     /// Rebuild a pet from validated save parts (`save::deserialize_pet`
     /// checks ranges and consistency before calling this).
-    pub(crate) fn from_save_parts(
-        species: Species,
-        fullness: i32,
-        happiness: i32,
-        cleanliness: i32,
-        health: i32,
-        rehomed: bool,
-        sitter_started_at: Option<i64>,
-        last_simulated: i64,
-    ) -> Self {
+    pub(crate) fn from_saved(parts: SavedPet) -> Self {
         Self {
-            species,
-            fullness,
-            happiness,
-            cleanliness,
-            health,
-            rehomed,
-            sitter_started_at,
-            last_simulated,
+            species: parts.species,
+            fullness: parts.fullness,
+            happiness: parts.happiness,
+            cleanliness: parts.cleanliness,
+            health: parts.health,
+            rehomed: parts.rehomed,
+            sitter_started_at: parts.sitter_started_at,
+            last_simulated: parts.last_simulated,
         }
     }
 

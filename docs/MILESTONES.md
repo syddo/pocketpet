@@ -22,8 +22,8 @@ Stop here if it does not. Try the other model, 16 x 16, or a simpler creature.
 - [ ] Tests for the sitter: each start refusal, freezing, manual end, and the 14-day expiry across a catch-up (steps before expiry frozen, normal simulation resuming from the expiry moment).
 
 ## M3: Save and catch-up
-- [ ] Save and load as in SPEC section 4.
-- [ ] Tests: catch-up equals minute-by-minute ticking, clock going backwards, corrupt file.
+- [x] Save and load as in SPEC section 4.
+- [x] Tests: catch-up equals minute-by-minute ticking, clock going backwards, corrupt file.
 
 ## M4: Playable
 - [ ] Stat bars, four buttons, keyboard shortcuts.

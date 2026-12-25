@@ -1,9 +1,14 @@
-# M3: Save & catch-up — work in progress
+# M3: Save & catch-up
 
-Status at pause: implemented but **not finished**. `cargo test` and
-`cargo fmt --check` pass; `cargo clippy --all-targets -- -D warnings`
-does **not** (see "Failing checks" below). Do not treat this commit as
-the completed M3. No push.
+Status: **done**. The clippy failures listed below were fixed by
+bundling the save fields into `SavedPet` (no `#[allow]`) and dropping
+the unused `mut`, `TimeZone` import, and `offset` parameter. All gates
+pass: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+and `cargo test` (54 passed). Save-after-every-action remains deferred
+to M4 (no action buttons yet). The app was launched headlessly for 8 s
+and ran without panicking; a click-to-quit / reopen check still needs
+a human, as a terminal signal does not trigger the window-close path.
+No push.
 
 ## Approved changes (from the plan review)
 
