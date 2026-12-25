@@ -28,10 +28,10 @@ Stop here if it does not. Try the other model, 16 x 16, or a simpler creature.
 - [ ] Remaining animations drawn and shown for the right states.
 - [ ] Quit, reopen, and the pet has moved on correctly.
 
-## M5: Death and tuning
-- [ ] Death screen and new pet.
+## M5: Rehoming and tuning
+- [ ] Farewell card and welcoming a new pet.
 - [ ] Debug-only fast-forward (1 second = 1 hour), absent from release builds.
-- [ ] Play through a full life and adjust rates.
+- [ ] Play through until the pet is rehomed and adjust rates.
 
 ## M6: Cat
 - [ ] Choose dog or cat for a new pet.
