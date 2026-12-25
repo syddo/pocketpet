@@ -1,17 +1,8 @@
-//! Pure pet state and rules. No graphics, and never reads the system clock:
-//! callers pass in `now`.
+//! Pure pet state and rules. No graphics, and never reads the system
+//! clock: callers pass in `now` (Unix seconds) and the UTC offset.
 
-/// Placeholder marker until the pet rules land in M2.
-pub fn is_placeholder() -> bool {
-    true
-}
+pub mod pet;
+pub mod species;
 
-#[cfg(test)]
-mod tests {
-    use super::is_placeholder;
-
-    #[test]
-    fn smoke_test() {
-        assert!(is_placeholder());
-    }
-}
+pub use pet::{Pet, Refusal, SITTER_DURATION_SECS};
+pub use species::{Species, DOG, MAX_STAT, MIN_STAT, STAT_SCALE};
