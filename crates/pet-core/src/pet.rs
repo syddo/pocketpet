@@ -776,4 +776,43 @@ mod tests {
         big.advance_to(end, 0);
         assert_eq!(stepwise, big);
     }
+
+    #[test]
+    fn off_minute_sitter_expiry_matches_second_by_second_and_big_advance() {
+        // The sitter starts 30 seconds into a minute, so both the start
+        // and the expiry fall off the whole-minute `last_simulated` grid.
+        const START: i64 = T_08 + 30;
+        const END: i64 = START + SITTER_DURATION_SECS + 2 * HOUR + 30;
+
+        let mut stepwise = dog();
+        assert_eq!(stepwise.start_sitter(START, 0), Ok(()));
+        assert_eq!(stepwise.sitter_started_at(), Some(START));
+        assert_eq!(
+            stepwise.sitter_expires_at(),
+            Some(START + SITTER_DURATION_SECS)
+        );
+        // Starting off-minute simulated no whole step.
+        assert_eq!(stepwise.last_simulated(), T_08);
+        for now in (START + 1)..=END {
+            stepwise.advance_to(now, 0);
+        }
+
+        let mut big = dog();
+        assert_eq!(big.start_sitter(START, 0), Ok(()));
+        assert_eq!(big.sitter_started_at(), Some(START));
+        assert_eq!(big.last_simulated(), T_08);
+        big.advance_to(END, 0);
+
+        // Whole-pet equality covers every stat and `last_simulated`;
+        // assert them explicitly too. The first step starting at or
+        // after the off-minute expiry is at START's minute + 60, so
+        // exactly 120 awake minutes simulate after the frozen period.
+        assert_eq!(stepwise, big);
+        assert_eq!(stepwise.last_simulated(), END);
+        assert_eq!(big.last_simulated(), END);
+        assert!(!stepwise.is_sitter_active());
+        assert!(!big.is_sitter_active());
+        assert_stats(&stepwise, pts(84), pts(90), pts(92), MAX_STAT);
+        assert_stats(&big, pts(84), pts(90), pts(92), MAX_STAT);
+    }
 }
