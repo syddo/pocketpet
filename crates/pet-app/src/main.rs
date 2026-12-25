@@ -14,11 +14,13 @@ const FRAME_DURATION: f64 = 0.5;
 /// so the dog's dark outline and cream belly stripe stand out.
 const CANVAS_BACKGROUND: Color = Color::new(0.66, 0.74, 0.76, 1.0);
 
-/// Ground strip under the dog's paws, spanning the canvas width. The dog
-/// occupies virtual y 60..84, so the strip starts at y 84.
+/// The dog is drawn at virtual y 60. Its lowest non-transparent sprite row
+/// (0-based 22) therefore occupies virtual y 82..83, so the ground strip
+/// starts at y 83, directly under the paws, and runs to y 88.
+const DOG_Y: f32 = 60.0;
 const GROUND_COLOR: Color = Color::new(0.43, 0.35, 0.24, 1.0);
-const GROUND_Y: f32 = 84.0;
-const GROUND_HEIGHT: f32 = 4.0;
+const GROUND_Y: f32 = 83.0;
+const GROUND_HEIGHT: f32 = 5.0;
 
 fn window_conf() -> Conf {
     Conf {
@@ -116,7 +118,7 @@ async fn main() {
         draw_texture_ex(
             frame,
             layout.origin_x + 68.0 * scale,
-            layout.origin_y + 60.0 * scale,
+            layout.origin_y + DOG_Y * scale,
             WHITE,
             DrawTextureParams {
                 dest_size: Some(vec2(24.0 * scale, 24.0 * scale)),
@@ -184,5 +186,34 @@ mod tests {
         // A fractional negative origin floors away from zero: -29.5 -> -30.
         assert_eq!(canvas_layout(101.0, 100.0).origin_x, -30.0);
         assert_eq!(canvas_layout(0.0, 0.0).scale, 1);
+    }
+
+    #[test]
+    fn ground_top_is_directly_under_lowest_non_transparent_sprite_row() {
+        let palette = Palette::parse(
+            "assets/palette.txt",
+            include_str!("../../../assets/palette.txt"),
+        )
+        .unwrap();
+        let sprite = Sprite::parse(
+            "assets/dog/idle.sprite",
+            include_str!("../../../assets/dog/idle.sprite"),
+            &palette,
+        )
+        .unwrap();
+        let lowest_row = sprite
+            .frames
+            .iter()
+            .flat_map(|frame| (0..frame.height()).map(move |y| (frame, y)))
+            .filter(|(frame, y)| {
+                (0..frame.width()).any(|x| matches!(frame.pixel(x, *y), Some(ch) if ch != '.'))
+            })
+            .map(|(_, y)| y)
+            .max()
+            .unwrap();
+        // The lowest opaque row sits at virtual y DOG_Y + lowest_row, so its
+        // bottom edge is DOG_Y + lowest_row + 1: exactly where the ground starts.
+        assert_eq!(GROUND_Y, DOG_Y + lowest_row as f32 + 1.0);
+        assert_eq!(GROUND_Y + GROUND_HEIGHT, 88.0);
     }
 }
