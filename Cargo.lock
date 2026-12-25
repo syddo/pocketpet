@@ -247,6 +247,9 @@ dependencies = [
 [[package]]
 name = "pet-art"
 version = "0.1.0"
+dependencies = [
+ "image",
+]
 
 [[package]]
 name = "pet-core"

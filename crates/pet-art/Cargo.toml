@@ -2,3 +2,6 @@
 name = "pet-art"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+image = { version = "0.24", default-features = false, features = ["png"] }
