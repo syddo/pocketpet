@@ -9,9 +9,16 @@ const CANVAS_HEIGHT: f32 = 144.0;
 /// How long each idle frame stays on screen, in seconds.
 const FRAME_DURATION: f64 = 0.5;
 
-/// Light background filling the virtual canvas only; the area outside the
-/// canvas stays black. SPEC defines no background colour.
-const CANVAS_BACKGROUND: Color = Color::new(0.93, 0.89, 0.79, 1.0);
+/// Background filling the virtual canvas only; the area outside the canvas
+/// stays black. SPEC defines no background colour. Kept cool and mid-tone
+/// so the dog's dark outline and cream belly stripe stand out.
+const CANVAS_BACKGROUND: Color = Color::new(0.66, 0.74, 0.76, 1.0);
+
+/// Ground strip under the dog's paws, spanning the canvas width. The dog
+/// occupies virtual y 60..84, so the strip starts at y 84.
+const GROUND_COLOR: Color = Color::new(0.43, 0.35, 0.24, 1.0);
+const GROUND_Y: f32 = 84.0;
+const GROUND_HEIGHT: f32 = 4.0;
 
 fn window_conf() -> Conf {
     Conf {
@@ -95,6 +102,13 @@ async fn main() {
             CANVAS_WIDTH * scale,
             CANVAS_HEIGHT * scale,
             CANVAS_BACKGROUND,
+        );
+        draw_rectangle(
+            layout.origin_x,
+            layout.origin_y + GROUND_Y * scale,
+            CANVAS_WIDTH * scale,
+            GROUND_HEIGHT * scale,
+            GROUND_COLOR,
         );
 
         // Centred in virtual-canvas coordinates: (160 - 24) / 2, (144 - 24) / 2.
