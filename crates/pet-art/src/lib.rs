@@ -241,6 +241,10 @@ fn finish_frame(
 
 /// Render frames side by side, each source pixel becoming a `scale` x
 /// `scale` block, on a transparent background.
+///
+/// Only available with the `png` feature, which the `render` binary enables;
+/// `pet-app` does not need it and so does not pull in the `image` crate.
+#[cfg(feature = "png")]
 pub fn render_png(sprite: &Sprite, palette: &Palette, scale: u32) -> image::RgbaImage {
     let frame_w = (SPRITE_WIDTH as u32) * scale;
     let width = frame_w * sprite.frames.len() as u32;
@@ -357,6 +361,7 @@ mod tests {
         assert!(Sprite::parse("idle.sprite", "", &valid_palette()).is_err());
     }
 
+    #[cfg(feature = "png")]
     #[test]
     fn render_scales_side_by_side_on_transparent_background() {
         let source = format!("{}\n---\n{}", frame_text('B'), frame_text('L'));

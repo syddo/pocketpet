@@ -3,5 +3,13 @@ name = "pet-art"
 version.workspace = true
 edition.workspace = true
 
+[features]
+png = ["dep:image"]
+
 [dependencies]
-image = { version = "0.24", default-features = false, features = ["png"] }
+image = { version = "0.24", default-features = false, features = ["png"], optional = true }
+
+[[bin]]
+name = "render"
+path = "src/bin/render.rs"
+required-features = ["png"]

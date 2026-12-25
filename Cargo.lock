@@ -242,6 +242,7 @@ name = "pet-app"
 version = "0.1.0"
 dependencies = [
  "macroquad",
+ "pet-art",
 ]
 
 [[package]]
