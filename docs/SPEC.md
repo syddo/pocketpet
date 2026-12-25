@@ -13,6 +13,7 @@ Working title. A retro virtual pet for desktop, written in Rust, with all code a
 - Rust stable, Cargo workspace, `Cargo.lock` committed.
 - `macroquad = "=0.4.16"` for window, input and drawing. No Bevy.
 - `serde` + `serde_json` for saves, `directories` for the data folder, `chrono` for local time (app only), `image` for PNG previews (art tool only).
+- `pet-core` uses `serde` and `serde_json` for the save format and does no file I/O. `pet-app` uses `directories` and `chrono`, and does all file I/O for saves.
 
 | Crate | Contains | May depend on macroquad |
 |---|---|---|
@@ -24,7 +25,7 @@ Working title. A retro virtual pet for desktop, written in Rust, with all code a
 
 ## 3. Pet rules
 
-Stats run from 0 to 100 and start at 100. The pet sleeps from 22:00 to 08:00 local time.
+Stats run from 0 to 100 and start at 100. The pet is asleep from 22:00 inclusive to 08:00 exclusive local time. Each 1-minute step is judged by its start time: a step starting before 22:00 or at/after 08:00 is awake, and a step starting at/after 22:00 or before 08:00 is asleep.
 
 | Change per hour | Awake | Asleep |
 |---|---|---|
@@ -32,7 +33,7 @@ Stats run from 0 to 100 and start at 100. The pet sleeps from 22:00 to 08:00 loc
 | Happiness | -5 | 0 |
 | Cleanliness | -4 | 0 |
 
-**Health** changes at any hour:
+**Health** changes per hour, at any hour:
 
 - -1.5 while fullness is 0.
 - A further -0.5 while cleanliness is 0.
@@ -44,25 +45,25 @@ Stats run from 0 to 100 and start at 100. The pet sleeps from 22:00 to 08:00 loc
 |---|---|---|
 | Feed | fullness +30 | asleep, or fullness > 90 |
 | Play | happiness +20, fullness -5 | asleep or sick |
-| Clean | cleanliness = 100 | never |
+| Clean | cleanliness = 100 | when dead (otherwise never) |
 | Medicine | health +30 | not sick |
 
-All actions are refused when the pet is dead. All stats are clamped to 0 to 100. Every rate and threshold lives in one species definition, not scattered through the code.
+All actions are refused when the pet is dead, including Clean. All stats are clamped to 0 to 100. Every rate and threshold lives in one species definition, not scattered through the code: a Rust struct in `pet-core` holding the species' id, rates and thresholds, with one constant per species. The id names its sprite folder (`assets/<id>/`). Adding the cat means a new constant and sprites, with no new rule code.
 
 **Reference case:** a new pet at 08:00 with no care is hungry at about 9 h, sick between 40 h and 46 h, and dead between 65 h and 72 h.
 
 ## 4. Time and saving
 
-- Simulate in whole 1-minute steps. Keep the unused seconds for next time.
+- Simulate in whole 1-minute steps. The save stores `last_simulated`, advanced only in whole minutes, so no separate remainder field is needed.
 - Catch-up after a closed app uses the same function as live play.
-- If `now` is earlier than the saved time, apply no change and reset the saved time to `now`.
+- If `now` is earlier than the saved `last_simulated`, apply no change and set `last_simulated` to `now`.
 - Save after every action, every 60 seconds and on exit.
-- Save file: JSON with a `version` field, in the OS app-data folder. Write to a temporary file, then rename.
-- A corrupt save is renamed to `.bak` and the player is told. It is never silently overwritten.
+- Save file: JSON with a `version` field, in the OS app-data folder. The save version is 1. Write to a temporary file, then rename.
+- A corrupt save, or a save with an unknown `version`, is handled the same way: it is renamed to `.bak`, and the player is told by an on-screen message dismissed with a click. It is never silently overwritten.
 
 ## 5. Screen and controls
 
-- Virtual canvas 160 x 144, scaled by whole numbers with nearest-neighbour filtering, letterboxed.
+- Window starts at 640 x 576. Virtual canvas 160 x 144, scaled by whole numbers with nearest-neighbour filtering, letterboxed and centred. The scale is never below 1, and a smaller window crops the canvas instead of scaling it down.
 - Top: fullness, happiness, cleanliness and health bars. Middle: the pet. Bottom: four action buttons.
 - Mouse, or keys F (feed), P (play), C (clean), M (medicine).
 - Death screen shows how long the pet lived and offers a new pet.
@@ -71,6 +72,7 @@ All actions are refused when the pet is dead. All stats are clamped to 0 to 100.
 
 - Sprites are 24 x 24 text files in `assets/<species>/<animation>.sprite`.
 - One character per pixel, `.` is transparent, frames are separated by a line containing `---`.
-- `assets/palette.txt` maps each character to a hex colour, at most 8 colours.
+- `assets/palette.txt` maps each character to a hex colour, one `<char> #RRGGBB` per line, blank lines ignored. `.` and `-` are reserved (`.` is transparent). At most 8 colours; the limit excludes transparency (`.` does not count).
 - Animations: idle, eat, sleep, sick, dead. Two frames each.
+- Animation priority, highest first: dead, asleep, eating, sick, idle. Hungry, dirty and sad have no animation of their own; they are shown only on the stat bars.
 - Wrong dimensions or unknown characters are errors that name the file and line.
