@@ -31,15 +31,23 @@ Stop here if it does not. Try the other model, 16 x 16, or a simpler creature.
 - [ ] Pet sitter button and "I'm home" (key S), with confirmation to start, and sitter art shown while sitter mode is active.
 - [ ] Quit, reopen, and the pet has moved on correctly.
 
-## M5: Rehoming and tuning
+## M5: Training
+- [ ] Calls from SPEC section 3: eligible only when awake, not sick, not rehomed, not with the sitter, and fullness, happiness and cleanliness all above 50; at most 3 calls a day; a call lasts 15 minutes and expires with no penalty; call times from a seeded generator stored in the save.
+- [ ] "Train" button (key T): during a call, +1 training point and the call ends; otherwise happiness -5, confused animation and a one-line hint. Refused when asleep, rehomed or with the sitter. Training never affects health and never makes the pet leave.
+- [ ] At 3 training points the pet learns "sit" and performs it now and then when idle.
+- [ ] Tests for call conditions, the daily limit, expiry, both Train outcomes, Train refusals, and catch-up equality (live play and catch-up give the same calls).
+- [ ] Calling, confused and sit sprites, with animation priority as in SPEC section 6.
+- [ ] A calling pet is clearly visible on screen while a call is active.
+
+## M6: Rehoming and tuning
 - [ ] Farewell card and welcoming a new pet.
 - [ ] Debug-only fast-forward (1 second = 1 hour), absent from release builds.
 - [ ] Play through until the pet is rehomed and adjust rates.
 
-## M6: Cat
+## M7: Cat
 - [ ] Choose dog or cat for a new pet.
 - [ ] The cat is added through data and sprites, with no new rule code.
 
-## M7: Installers
+## M8: Installers
 - [ ] CI builds a `.dmg`, a Windows installer and a Linux AppImage or `.deb` on tagged releases (`cargo-packager` is a candidate; check it first).
 - [ ] README notes that unsigned builds trigger OS security warnings.
