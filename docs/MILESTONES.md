@@ -18,6 +18,8 @@ Stop here if it does not. Try the other model, 16 x 16, or a simpler creature.
 ## M2: Pet logic
 - [ ] All rules and actions from SPEC section 3 in `pet-core`.
 - [ ] Tests for the reference case, each refusal, clamping and the sleep boundaries.
+- [ ] Pet sitter rules: start refusals (sick, rehomed, already active), frozen stats and refused care actions while active, ending with "I'm home", and automatic expiry after 14 days.
+- [ ] Tests for the sitter: each start refusal, freezing, manual end, and the 14-day expiry across a catch-up (steps before expiry frozen, normal simulation resuming from the expiry moment).
 
 ## M3: Save and catch-up
 - [ ] Save and load as in SPEC section 4.
@@ -26,6 +28,7 @@ Stop here if it does not. Try the other model, 16 x 16, or a simpler creature.
 ## M4: Playable
 - [ ] Stat bars, four buttons, keyboard shortcuts.
 - [ ] Remaining animations drawn and shown for the right states.
+- [ ] Pet sitter button and "I'm home" (key S), with confirmation to start, and sitter art shown while sitter mode is active.
 - [ ] Quit, reopen, and the pet has moved on correctly.
 
 ## M5: Rehoming and tuning
