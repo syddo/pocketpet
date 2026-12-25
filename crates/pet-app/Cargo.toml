@@ -8,5 +8,8 @@ name = "pet-app"
 path = "src/main.rs"
 
 [dependencies]
+chrono = "0.4"
+directories = "6"
 macroquad = "=0.4.16"
 pet-art = { path = "../pet-art" }
+pet-core = { path = "../pet-core" }

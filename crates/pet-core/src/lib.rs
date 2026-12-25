@@ -2,7 +2,9 @@
 //! clock: callers pass in `now` (Unix seconds) and the UTC offset.
 
 pub mod pet;
+pub mod save;
 pub mod species;
 
 pub use pet::{Pet, Refusal, SITTER_DURATION_SECS};
+pub use save::{deserialize_pet, serialize_pet, SaveError, SAVE_VERSION};
 pub use species::{Species, DOG, MAX_STAT, MIN_STAT, STAT_SCALE};

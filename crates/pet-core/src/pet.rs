@@ -77,6 +77,30 @@ impl Pet {
         }
     }
 
+    /// Rebuild a pet from validated save parts (`save::deserialize_pet`
+    /// checks ranges and consistency before calling this).
+    pub(crate) fn from_save_parts(
+        species: Species,
+        fullness: i32,
+        happiness: i32,
+        cleanliness: i32,
+        health: i32,
+        rehomed: bool,
+        sitter_started_at: Option<i64>,
+        last_simulated: i64,
+    ) -> Self {
+        Self {
+            species,
+            fullness,
+            happiness,
+            cleanliness,
+            health,
+            rehomed,
+            sitter_started_at,
+            last_simulated,
+        }
+    }
+
     pub fn species(&self) -> Species {
         self.species
     }
@@ -148,13 +172,20 @@ impl Pet {
     /// Simulate whole 1-minute steps from `last_simulated` up to `now`.
     ///
     /// `last_simulated` moves only by the whole steps simulated; leftover
-    /// seconds under a minute are not simulated. A `now` at or before
-    /// `last_simulated` is a no-op. While a sitter is active, steps are
-    /// frozen; a step starting at or after the sitter expiry simulates
-    /// normally again. If `last_simulated` lands exactly on the expiry,
-    /// the sitter ends there even though no step starts at the expiry yet.
+    /// seconds under a minute are not simulated. A `now` before
+    /// `last_simulated` simulates nothing and rewinds `last_simulated` to
+    /// `now` (SPEC section 4: a backwards clock, e.g. after loading a save,
+    /// is not corruption). A `now` equal to `last_simulated` is a no-op.
+    /// While a sitter is active, steps are frozen; a step starting at or
+    /// after the sitter expiry simulates normally again. If
+    /// `last_simulated` lands exactly on the expiry, the sitter ends there
+    /// even though no step starts at the expiry yet.
     pub fn advance_to(&mut self, now: i64, utc_offset_seconds: i32) {
-        if now <= self.last_simulated {
+        if now < self.last_simulated {
+            self.last_simulated = now;
+            return;
+        }
+        if now == self.last_simulated {
             return;
         }
         let whole_minutes = (now - self.last_simulated) / 60;
@@ -503,17 +534,54 @@ mod tests {
     }
 
     #[test]
-    fn backwards_clock_is_a_no_op() {
+    fn backwards_clock_simulates_nothing_and_rewinds_last_simulated() {
         let mut pet = dog();
         pet.advance_to(T_08 - HOUR, 0);
-        assert_eq!(pet.last_simulated(), T_08);
+        assert_eq!(pet.last_simulated(), T_08 - HOUR);
         assert_stats(&pet, MAX_STAT, MAX_STAT, MAX_STAT, MAX_STAT);
 
         pet.advance_to(T_08 + HOUR, 0);
         let snapshot = pet.clone();
         pet.advance_to(T_08, 0);
-        pet.advance_to(T_08 + HOUR - 1, 0);
-        assert_eq!(pet, snapshot);
+        // Stats are untouched; only `last_simulated` rewound.
+        assert_eq!(pet.last_simulated(), T_08);
+        assert_stats(
+            &pet,
+            snapshot.fullness(),
+            snapshot.happiness(),
+            snapshot.cleanliness(),
+            snapshot.health(),
+        );
+        // Re-advancing replays from the rewound pointer: the next minute
+        // decays once more from the already-decayed stats, per SPEC §4's
+        // literal "apply no change and set last_simulated to now".
+        pet.advance_to(T_08 + 60, 0);
+        assert_eq!(pet.fullness(), snapshot.fullness() - 16);
+    }
+
+    #[test]
+    fn backwards_clock_before_sitter_start_keeps_sitter_frozen() {
+        let mut pet = dog();
+        // Starting the sitter advances first: one awake hour decays.
+        assert_eq!(pet.start_sitter(T_08 + HOUR, 0), Ok(()));
+        let frozen = pet.clone();
+        pet.advance_to(T_08 + 2 * HOUR, 0);
+        assert_eq!(pet.last_simulated(), T_08 + 2 * HOUR);
+        assert_eq!(pet.fullness(), frozen.fullness());
+        // Clock goes back before the sitter even started: not corrupt,
+        // nothing simulates, and the sitter stays active.
+        pet.advance_to(T_08, 0);
+        assert_eq!(pet.last_simulated(), T_08);
+        assert!(pet.is_sitter_active());
+        assert_eq!(pet.fullness(), frozen.fullness());
+        // Steps from before the start are still inside the frozen window
+        // (every step starts before the expiry), so stats stay frozen.
+        pet.advance_to(T_08 + 3 * HOUR, 0);
+        assert!(pet.is_sitter_active());
+        assert_eq!(pet.fullness(), frozen.fullness());
+        assert_eq!(pet.happiness(), frozen.happiness());
+        assert_eq!(pet.cleanliness(), frozen.cleanliness());
+        assert_eq!(pet.health(), frozen.health());
     }
 
     #[test]

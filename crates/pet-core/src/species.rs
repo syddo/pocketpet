@@ -7,6 +7,8 @@
 //! 120 is divisible by both 2 and 60: each rate therefore converts to an
 //! exact whole number of units per minute, with nothing rounded away.
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 /// Fixed-point units per stat point.
 pub const STAT_SCALE: i32 = 120;
 
@@ -72,3 +74,32 @@ pub const DOG: Species = Species {
     healthy_above: 30 * STAT_SCALE,
     feed_refused_above: 90 * STAT_SCALE,
 };
+
+/// The only species that exist yet. Serialisation is by id only, so a
+/// save never stores rates: the constant for the id is always used.
+fn species_by_id(id: &str) -> Option<Species> {
+    match id {
+        "dog" => Some(DOG),
+        _ => None,
+    }
+}
+
+impl Serialize for Species {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.id)
+    }
+}
+
+impl<'de> Deserialize<'de> for Species {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let id = String::deserialize(deserializer)?;
+        species_by_id(&id)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown species `{id}`")))
+    }
+}

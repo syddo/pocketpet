@@ -1,5 +1,8 @@
+mod storage;
+
 use macroquad::prelude::*;
 use pet_art::{Palette, Sprite};
+use storage::{app_data_dir, load, now_unix_and_offset, save};
 
 /// Virtual canvas size, in pixels (SPEC section 5). The window shows this
 /// canvas scaled by a whole number, letterboxed and centred.
@@ -75,8 +78,29 @@ fn frame_to_texture(frame: &pet_art::Frame, palette: &Palette) -> Texture2D {
     texture
 }
 
+/// Seconds between periodic saves (SPEC section 4).
+const SAVE_INTERVAL_SECS: f64 = 60.0;
+
 #[macroquad::main(window_conf)]
 async fn main() {
+    // Intercept window close so the exit save runs before quitting.
+    prevent_quit();
+    let (now, offset) = now_unix_and_offset();
+    let mut outcome = match app_data_dir() {
+        Some(dir) => load(&dir, now, offset),
+        None => storage::LoadOutcome {
+            pet: pet_core::Pet::new(pet_core::DOG, now),
+            message: Some(
+                "No app-data folder was found, so no save can be loaded or kept.".to_owned(),
+            ),
+            save_blocked: true,
+        },
+    };
+    let mut pet = outcome.pet;
+    let mut message = outcome.message;
+    let save_blocked = outcome.save_blocked;
+    let mut last_save_at = get_time();
+
     let palette = Palette::parse(
         "assets/palette.txt",
         include_str!("../../../assets/palette.txt"),
@@ -95,6 +119,24 @@ async fn main() {
         .collect();
 
     loop {
+        let (now, offset) = now_unix_and_offset();
+        pet.advance_to(now, offset);
+        if let Some(dir) = app_data_dir() {
+            if !save_blocked
+                && (is_quit_requested() || get_time() - last_save_at >= SAVE_INTERVAL_SECS)
+            {
+                // `save` advances again before writing, so the file
+                // always holds the pet caught up to `now`.
+                let _ = save(&dir, &mut pet, now, offset);
+                last_save_at = get_time();
+            }
+        }
+        if message.is_some() && is_mouse_button_pressed(MouseButton::Left) {
+            message = None;
+        }
+        if is_quit_requested() {
+            break;
+        }
         clear_background(BLACK);
         let layout = canvas_layout(screen_width(), screen_height());
         let scale = layout.scale as f32;
@@ -125,6 +167,17 @@ async fn main() {
                 ..Default::default()
             },
         );
+        if let Some(text) = &message {
+            draw_rectangle(
+                0.0,
+                0.0,
+                screen_width(),
+                40.0,
+                Color::new(0.1, 0.1, 0.1, 0.85),
+            );
+            draw_text(text, 10.0, 25.0, 18.0, WHITE);
+            draw_text("(click to dismiss)", 10.0, 38.0, 12.0, WHITE);
+        }
         next_frame().await;
     }
 }
