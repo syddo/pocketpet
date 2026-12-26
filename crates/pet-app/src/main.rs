@@ -1,6 +1,4 @@
 mod storage;
-// M4 step 2: pure UI helpers, not yet wired into drawing/input (step 3).
-#[allow(dead_code)]
 mod ui;
 
 use macroquad::prelude::*;
@@ -84,6 +82,83 @@ fn frame_to_texture(frame: &pet_art::Frame, palette: &Palette) -> Texture2D {
 /// Seconds between periodic saves (SPEC section 4).
 const SAVE_INTERVAL_SECS: f64 = 60.0;
 
+/// How long the eat animation plays after a successful Feed.
+const EAT_DURATION_SECS: f64 = 1.5;
+
+/// How long a one-line refusal message stays on screen.
+const FEEDBACK_DURATION_SECS: f64 = 3.0;
+
+const BAR_TRACK_COLOR: Color = Color::new(0.15, 0.15, 0.15, 1.0);
+const BAR_FULLNESS_COLOR: Color = Color::new(0.85, 0.55, 0.15, 1.0);
+const BAR_HAPPINESS_COLOR: Color = Color::new(0.85, 0.45, 0.60, 1.0);
+const BAR_CLEANLINESS_COLOR: Color = Color::new(0.35, 0.60, 0.85, 1.0);
+const BAR_HEALTH_COLOR: Color = Color::new(0.35, 0.75, 0.35, 1.0);
+const BUTTON_COLOR: Color = Color::new(0.85, 0.82, 0.70, 1.0);
+const BUTTON_BORDER_COLOR: Color = Color::new(0.15, 0.15, 0.15, 1.0);
+const TEXT_COLOR: Color = Color::new(0.15, 0.15, 0.15, 1.0);
+const FEEDBACK_COLOR: Color = Color::new(0.75, 0.15, 0.10, 1.0);
+
+/// Parse a built-in sprite and turn each frame into a texture.
+fn load_sprite_frames(name: &str, contents: &str, palette: &Palette) -> Vec<Texture2D> {
+    Sprite::parse(name, contents, palette)
+        .unwrap_or_else(|err| panic!("built-in sprite {name} should parse: {err}"))
+        .frames
+        .iter()
+        .map(|frame| frame_to_texture(frame, palette))
+        .collect()
+}
+
+fn button_label(button: ui::Button) -> &'static str {
+    match button {
+        ui::Button::Feed => "Feed",
+        ui::Button::Play => "Play",
+        ui::Button::Clean => "Clean",
+        ui::Button::Medicine => "Medicine",
+    }
+}
+
+fn stat_value(pet: &pet_core::Pet, bar: ui::StatBar) -> i32 {
+    match bar {
+        ui::StatBar::Fullness => pet.fullness(),
+        ui::StatBar::Happiness => pet.happiness(),
+        ui::StatBar::Cleanliness => pet.cleanliness(),
+        ui::StatBar::Health => pet.health(),
+    }
+}
+
+fn bar_label(bar: ui::StatBar) -> &'static str {
+    match bar {
+        ui::StatBar::Fullness => "Full",
+        ui::StatBar::Happiness => "Happy",
+        ui::StatBar::Cleanliness => "Clean",
+        ui::StatBar::Health => "Health",
+    }
+}
+
+fn bar_color(bar: ui::StatBar) -> Color {
+    match bar {
+        ui::StatBar::Fullness => BAR_FULLNESS_COLOR,
+        ui::StatBar::Happiness => BAR_HAPPINESS_COLOR,
+        ui::StatBar::Cleanliness => BAR_CLEANLINESS_COLOR,
+        ui::StatBar::Health => BAR_HEALTH_COLOR,
+    }
+}
+
+/// Run one care action through the existing core rules.
+fn do_action(
+    pet: &mut pet_core::Pet,
+    button: ui::Button,
+    now: i64,
+    utc_offset_seconds: i32,
+) -> Result<(), pet_core::Refusal> {
+    match button {
+        ui::Button::Feed => pet.feed(now, utc_offset_seconds),
+        ui::Button::Play => pet.play(now, utc_offset_seconds),
+        ui::Button::Clean => pet.clean(now, utc_offset_seconds),
+        ui::Button::Medicine => pet.medicine(now, utc_offset_seconds),
+    }
+}
+
 #[macroquad::main(window_conf)]
 async fn main() {
     // Intercept window close so the exit save runs before quitting.
@@ -109,21 +184,26 @@ async fn main() {
         include_str!("../../../assets/palette.txt"),
     )
     .expect("built-in palette should parse");
-    let sprite = Sprite::parse(
+    let idle_frames = load_sprite_frames(
         "assets/dog/idle.sprite",
         include_str!("../../../assets/dog/idle.sprite"),
         &palette,
-    )
-    .expect("built-in idle dog sprite should parse");
-    let frames: Vec<Texture2D> = sprite
-        .frames
-        .iter()
-        .map(|frame| frame_to_texture(frame, &palette))
-        .collect();
+    );
+    let eat_frames = load_sprite_frames(
+        "assets/dog/eat.sprite",
+        include_str!("../../../assets/dog/eat.sprite"),
+        &palette,
+    );
+    // Eat animation runs until this `get_time()`; 0.0 means it is not playing.
+    let mut eating_until: f64 = 0.0;
+    // One-line refusal feedback and when it expires; None means none showing.
+    let mut feedback: Option<(String, f64)> = None;
 
     loop {
         let (now, offset) = now_unix_and_offset();
         pet.advance_to(now, offset);
+        let layout = canvas_layout(screen_width(), screen_height());
+        let scale = layout.scale as f32;
         if let Some(dir) = app_data_dir() {
             if !save_blocked
                 && (is_quit_requested() || get_time() - last_save_at >= SAVE_INTERVAL_SECS)
@@ -134,15 +214,54 @@ async fn main() {
                 last_save_at = get_time();
             }
         }
-        if message.is_some() && is_mouse_button_pressed(MouseButton::Left) {
-            message = None;
+        if message.is_some() {
+            // While a save-file message is open, other buttons and keys do
+            // nothing; a click only dismisses it.
+            if is_mouse_button_pressed(MouseButton::Left) {
+                message = None;
+            }
+        } else {
+            let mut pressed = None;
+            if is_key_pressed(KeyCode::F) {
+                pressed = Some(ui::Button::Feed);
+            } else if is_key_pressed(KeyCode::P) {
+                pressed = Some(ui::Button::Play);
+            } else if is_key_pressed(KeyCode::C) {
+                pressed = Some(ui::Button::Clean);
+            } else if is_key_pressed(KeyCode::M) {
+                pressed = Some(ui::Button::Medicine);
+            } else if is_mouse_button_pressed(MouseButton::Left) {
+                let (mouse_x, mouse_y) = mouse_position();
+                pressed =
+                    ui::button_at_screen(scale, layout.origin_x, layout.origin_y, mouse_x, mouse_y);
+            }
+            if let Some(button) = pressed {
+                match do_action(&mut pet, button, now, offset) {
+                    Ok(()) => {
+                        if button == ui::Button::Feed {
+                            eating_until = get_time() + EAT_DURATION_SECS;
+                        }
+                    }
+                    Err(refusal) => {
+                        feedback = Some((
+                            format!("Refused: {refusal}"),
+                            get_time() + FEEDBACK_DURATION_SECS,
+                        ));
+                    }
+                }
+                // Save after every action, successful or refused.
+                if let Some(dir) = app_data_dir() {
+                    if !save_blocked {
+                        let _ = save(&dir, &mut pet, now, offset);
+                        last_save_at = get_time();
+                    }
+                }
+            }
         }
         if is_quit_requested() {
             break;
         }
         clear_background(BLACK);
-        let layout = canvas_layout(screen_width(), screen_height());
-        let scale = layout.scale as f32;
         draw_rectangle(
             layout.origin_x,
             layout.origin_y,
@@ -158,7 +277,41 @@ async fn main() {
             GROUND_COLOR,
         );
 
+        // Stat bars at the top, in virtual-canvas coordinates.
+        for bar in ui::StatBar::all() {
+            let rect = bar.rect();
+            let x = layout.origin_x + rect.x * scale;
+            let y = layout.origin_y + rect.y * scale;
+            draw_text(
+                bar_label(bar),
+                layout.origin_x + 2.0 * scale,
+                y + rect.height * scale,
+                8.0 * scale,
+                TEXT_COLOR,
+            );
+            draw_rectangle(
+                x,
+                y,
+                rect.width * scale,
+                rect.height * scale,
+                BAR_TRACK_COLOR,
+            );
+            let filled = ui::bar_width(stat_value(&pet, bar), rect.width);
+            if filled > 0.0 {
+                draw_rectangle(x, y, filled * scale, rect.height * scale, bar_color(bar));
+            }
+        }
+
         // Centred in virtual-canvas coordinates: (160 - 24) / 2, (144 - 24) / 2.
+        // Step 3 draws idle except for the brief eat animation after a
+        // successful Feed; other state animations come in step 4.
+        let eating = get_time() < eating_until;
+        let animation = ui::select_animation(ui::animation_state_for(&pet, now, offset, eating));
+        let frames = if animation == ui::Animation::Eat {
+            &eat_frames
+        } else {
+            &idle_frames
+        };
         let frame = &frames[(get_time() / FRAME_DURATION) as usize % frames.len()];
         draw_texture_ex(
             frame,
@@ -170,6 +323,44 @@ async fn main() {
                 ..Default::default()
             },
         );
+
+        // One-line refusal feedback below the ground, above the buttons.
+        if let Some((text, until)) = &feedback {
+            if get_time() >= *until {
+                feedback = None;
+            } else {
+                draw_text(
+                    text,
+                    layout.origin_x + 4.0 * scale,
+                    layout.origin_y + 102.0 * scale,
+                    8.0 * scale,
+                    FEEDBACK_COLOR,
+                );
+            }
+        }
+
+        // Care buttons at the bottom.
+        for button in ui::Button::all() {
+            let rect = button.rect();
+            let x = layout.origin_x + rect.x * scale;
+            let y = layout.origin_y + rect.y * scale;
+            draw_rectangle(x, y, rect.width * scale, rect.height * scale, BUTTON_COLOR);
+            draw_rectangle_lines(
+                x,
+                y,
+                rect.width * scale,
+                rect.height * scale,
+                1.0 * scale,
+                BUTTON_BORDER_COLOR,
+            );
+            draw_text(
+                button_label(button),
+                x + 8.0 * scale,
+                y + (rect.height - 4.0) * scale,
+                8.0 * scale,
+                TEXT_COLOR,
+            );
+        }
         if let Some(text) = &message {
             draw_rectangle(
                 0.0,
