@@ -26,10 +26,10 @@ Stop here if it does not. Try the other model, 16 x 16, or a simpler creature.
 - [x] Tests: catch-up equals minute-by-minute ticking, clock going backwards, corrupt file.
 
 ## M4: Playable
-- [ ] Stat bars, four buttons, keyboard shortcuts.
-- [ ] Remaining animations drawn and shown for the right states.
-- [ ] Pet sitter button and "I'm home" (key S), with confirmation to start, and sitter art shown while sitter mode is active.
-- [ ] Quit, reopen, and the pet has moved on correctly.
+- [x] Stat bars, four buttons, keyboard shortcuts.
+- [x] Remaining animations drawn and shown for the right states.
+- [x] Pet sitter button and "I'm home" (key S), with confirmation to start, and sitter art shown while sitter mode is active.
+- [x] Quit, reopen, and the pet has moved on correctly.
 
 ## M5: Training
 - [ ] Calls from SPEC section 3: eligible only when awake, not sick, not rehomed, not with the sitter, and fullness, happiness and cleanliness all above 50; at most 3 calls a day; a call lasts 15 minutes and expires with no penalty; call times from a seeded generator stored in the save.
