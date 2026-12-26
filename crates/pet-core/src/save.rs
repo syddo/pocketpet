@@ -59,6 +59,13 @@ struct SaveData {
     rehomed: bool,
     sitter_started_at: Option<i64>,
     last_simulated: i64,
+    training_points: u32,
+    call_expires_at: Option<i64>,
+    next_call_at: Option<i64>,
+    calls_started_today: u32,
+    call_day: i64,
+    last_attempt_third: i64,
+    rng_state: u64,
 }
 
 fn check_stat(name: &str, value: i32) -> Result<(), SaveError> {
@@ -82,6 +89,13 @@ pub fn serialize_pet(pet: &Pet) -> Result<String, serde_json::Error> {
         rehomed: pet.is_rehomed(),
         sitter_started_at: pet.sitter_started_at(),
         last_simulated: pet.last_simulated(),
+        training_points: pet.training_points(),
+        call_expires_at: pet.call_expires_at(),
+        next_call_at: pet.next_call_at(),
+        calls_started_today: pet.calls_started_today(),
+        call_day: pet.call_day(),
+        last_attempt_third: pet.last_attempt_third(),
+        rng_state: pet.rng_state(),
     })
 }
 
@@ -118,6 +132,13 @@ pub fn deserialize_pet(json: &str) -> Result<Pet, SaveError> {
         rehomed: data.rehomed,
         sitter_started_at: data.sitter_started_at,
         last_simulated: data.last_simulated,
+        training_points: data.training_points,
+        call_expires_at: data.call_expires_at,
+        next_call_at: data.next_call_at,
+        calls_started_today: data.calls_started_today,
+        call_day: data.call_day,
+        last_attempt_third: data.last_attempt_third,
+        rng_state: data.rng_state,
     }))
 }
 
@@ -224,6 +245,22 @@ mod tests {
             deserialize_pet(&value.to_string()),
             Err(SaveError::UnknownVersion(0))
         ));
+    }
+
+    #[test]
+    fn active_call_with_zero_calls_started_today_round_trips() {
+        // A forward offset jump can reset the count mid-call; that state
+        // is legitimate and must save and load.
+        let mut value = valid_json();
+        value["last_simulated"] = serde_json::json!(T_08);
+        value["call_expires_at"] = serde_json::json!(T_08 + 900);
+        value["next_call_at"] = serde_json::Value::Null;
+        value["calls_started_today"] = serde_json::json!(0);
+        value["last_attempt_third"] = serde_json::json!(0);
+        let pet = deserialize_pet(&value.to_string()).unwrap();
+        assert!(pet.is_call_active());
+        assert_eq!(pet.calls_started_today(), 0);
+        assert_eq!(round_trip(&pet), pet);
     }
 
     #[test]

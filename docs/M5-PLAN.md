@@ -35,9 +35,12 @@ New training fields, added to `Pet`, `SavedPet`, and the v2 `SaveData`:
 
 V2 validation also rejects: both call fields set; a call field set while
 rehomed or while the sitter is active; `calls_started_today` outside 0..=3;
-an active call with `calls_started_today == 0`; a scheduled call with
-`calls_started_today == 3`; `last_attempt_third` below `-1` or not of the
-form `day * 3 + index` with index in 0..=2.
+a scheduled call with `calls_started_today == 3`; `last_attempt_third`
+below `-1` or not of the form `day * 3 + index` with index in 0..=2.
+An active call with `calls_started_today == 0` is *not* rejected: a
+forward UTC-offset (time zone) jump can move local time into a new local
+day and reset the count mid-call, so that state is legitimate. A test
+saves and loads exactly that state.
 
 **Version-1 migration** (in `deserialize_pet`, after old-field validation):
 `training_points = 0`, `call_expires_at = None`, `next_call_at = None`,
@@ -116,9 +119,11 @@ exactly.
 
 ## Steps — one commit each
 
-1. **PRNG + call scheduling in `pet-core`.** Fields on `Pet`/`SavedPet`,
-   accessors, third scheduling, eligibility, expiry, cancellation as
-   above, test-only fixed-seed constructor. Tests: eligibility, one
+1. **PRNG + call scheduling in `pet-core`.** Fields on `Pet`/`SavedPet`
+   (and on `SaveData`, still version 1 for now, so round-trips preserve
+   them; the version bump and migration are step 2), accessors, third
+   scheduling, eligibility, expiry, cancellation as above, test-only
+   fixed-seed constructor. Tests: eligibility, one
    attempt per third, daily limit, expiry, missed call, sitter clears
    `next_call_at` and draws on resume (current third, and next-third
    fallback when the current third already attempted), each cancellation

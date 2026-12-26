@@ -16,6 +16,15 @@ pub const SITTER_DURATION_SECS: i64 = 14 * 24 * 60 * 60;
 const AWAKE_START_HOUR: u32 = 8;
 /// Local hour from which the pet is asleep (inclusive).
 const AWAKE_END_HOUR: u32 = 22;
+/// First minute of the awake window (08:00) and its length in minutes.
+const AWAKE_START_MINUTE: i64 = 8 * 60;
+const AWAKE_END_MINUTE: i64 = 22 * 60;
+/// Minutes per third of the awake window: 840 / 3 = 280.
+const THIRD_MINUTES: i64 = (AWAKE_END_MINUTE - AWAKE_START_MINUTE) / 3;
+/// How long a call lasts, in seconds.
+pub const CALL_DURATION_SECS: i64 = 15 * 60;
+/// Maximum calls started per local day.
+pub const MAX_CALLS_PER_DAY: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -60,6 +69,17 @@ pub struct Pet {
     /// Unix seconds. Always advanced by whole 1-minute steps only, so
     /// leftover seconds are never simulated.
     last_simulated: i64,
+    training_points: u32,
+    /// Expiry (Unix seconds) of an active call; `Some` iff a call is active.
+    call_expires_at: Option<i64>,
+    /// Next scheduled call attempt (Unix seconds), or `None`.
+    next_call_at: Option<i64>,
+    calls_started_today: u32,
+    /// Local-day serial `calls_started_today` belongs to; `i64::MIN` = unset.
+    call_day: i64,
+    /// `local_day * 3 + third_index` of the most recent attempt; `-1` = none.
+    last_attempt_third: i64,
+    rng_state: u64,
 }
 
 /// The validated fields of a save, bundled so `Pet::from_saved` takes
@@ -74,10 +94,26 @@ pub(crate) struct SavedPet {
     pub(crate) rehomed: bool,
     pub(crate) sitter_started_at: Option<i64>,
     pub(crate) last_simulated: i64,
+    pub(crate) training_points: u32,
+    pub(crate) call_expires_at: Option<i64>,
+    pub(crate) next_call_at: Option<i64>,
+    pub(crate) calls_started_today: u32,
+    pub(crate) call_day: i64,
+    pub(crate) last_attempt_third: i64,
+    pub(crate) rng_state: u64,
 }
 
 impl Pet {
     pub fn new(species: Species, now: i64) -> Self {
+        let minute = now - now.rem_euclid(60);
+        let mut seed = mix64(minute as u64 ^ 0x9E37_79B9_7F4A_7C15);
+        for byte in species.id.bytes() {
+            seed = mix64(seed ^ byte as u64);
+        }
+        Self::with_seed(species, now, seed)
+    }
+
+    fn with_seed(species: Species, now: i64, seed: u64) -> Self {
         Self {
             species,
             fullness: MAX_STAT,
@@ -88,7 +124,20 @@ impl Pet {
             sitter_started_at: None,
             // Floor to the whole minute: the first step starts here.
             last_simulated: now - now.rem_euclid(60),
+            training_points: 0,
+            call_expires_at: None,
+            next_call_at: None,
+            calls_started_today: 0,
+            call_day: i64::MIN,
+            last_attempt_third: -1,
+            rng_state: seed,
         }
+    }
+
+    /// Fixed-seed constructor for tests that pin exact call times.
+    #[cfg(test)]
+    pub(crate) fn new_with_seed(species: Species, now: i64, seed: u64) -> Self {
+        Self::with_seed(species, now, seed)
     }
 
     /// Rebuild a pet from validated save parts (`save::deserialize_pet`
@@ -103,6 +152,13 @@ impl Pet {
             rehomed: parts.rehomed,
             sitter_started_at: parts.sitter_started_at,
             last_simulated: parts.last_simulated,
+            training_points: parts.training_points,
+            call_expires_at: parts.call_expires_at,
+            next_call_at: parts.next_call_at,
+            calls_started_today: parts.calls_started_today,
+            call_day: parts.call_day,
+            last_attempt_third: parts.last_attempt_third,
+            rng_state: parts.rng_state,
         }
     }
 
@@ -145,6 +201,38 @@ impl Pet {
     pub fn sitter_expires_at(&self) -> Option<i64> {
         self.sitter_started_at
             .map(|started| started.saturating_add(SITTER_DURATION_SECS))
+    }
+
+    pub fn training_points(&self) -> u32 {
+        self.training_points
+    }
+
+    pub fn call_expires_at(&self) -> Option<i64> {
+        self.call_expires_at
+    }
+
+    pub fn next_call_at(&self) -> Option<i64> {
+        self.next_call_at
+    }
+
+    pub fn calls_started_today(&self) -> u32 {
+        self.calls_started_today
+    }
+
+    pub fn call_day(&self) -> i64 {
+        self.call_day
+    }
+
+    pub fn last_attempt_third(&self) -> i64 {
+        self.last_attempt_third
+    }
+
+    pub fn rng_state(&self) -> u64 {
+        self.rng_state
+    }
+
+    pub fn is_call_active(&self) -> bool {
+        self.call_expires_at.is_some()
     }
 
     pub fn is_hungry(&self) -> bool {
@@ -202,6 +290,10 @@ impl Pet {
         if let Some(started) = self.sitter_started_at {
             if self.last_simulated >= started.saturating_add(SITTER_DURATION_SECS) {
                 self.sitter_started_at = None;
+                // Expiry has passed: draw the resume call now, using
+                // `last_simulated` as the reference minute so this
+                // matches the draw a resumed step would make.
+                self.draw_on_resume(self.last_simulated, utc_offset_seconds);
             }
         }
     }
@@ -210,12 +302,23 @@ impl Pet {
         if self.rehomed {
             return;
         }
+        let mut resumed = false;
         if let Some(started) = self.sitter_started_at {
             if step_start < started.saturating_add(SITTER_DURATION_SECS) {
                 // Frozen: the caller still advances `last_simulated`.
                 return;
             }
             self.sitter_started_at = None;
+            resumed = true;
+        }
+
+        let local_day = local_day_of(step_start, utc_offset_seconds);
+        if self.call_day == i64::MIN {
+            self.call_day = local_day;
+        } else if local_day > self.call_day {
+            // Forward into a new local day only; never on a backward change.
+            self.call_day = local_day;
+            self.calls_started_today = 0;
         }
 
         let awake = Self::is_awake_at(step_start, utc_offset_seconds);
@@ -259,7 +362,162 @@ impl Pet {
         self.health = clamp_stat(self.health + health_delta);
         if self.health == MIN_STAT {
             self.rehomed = true;
+            self.call_expires_at = None;
+            self.next_call_at = None;
+            return;
         }
+
+        // A call already in progress ends on sleep, sickness or expiry.
+        if let Some(expires) = self.call_expires_at {
+            if !awake {
+                self.call_expires_at = None;
+                self.next_call_at = None;
+                return;
+            }
+            if self.is_sick() {
+                self.call_expires_at = None;
+                self.draw_next_third(step_start, utc_offset_seconds);
+                return;
+            }
+            if expires <= step_start + 60 {
+                self.call_expires_at = None;
+                self.draw_next_third(step_start, utc_offset_seconds);
+                return;
+            }
+            return;
+        }
+
+        if let Some(scheduled) = self.next_call_at {
+            if scheduled <= step_start {
+                self.next_call_at = None;
+                self.resolve_attempt(scheduled, step_start, utc_offset_seconds);
+                return;
+            }
+        }
+
+        if resumed {
+            self.draw_on_resume(step_start, utc_offset_seconds);
+        } else if awake {
+            self.draw_lazy(step_start, utc_offset_seconds);
+        }
+    }
+
+    /// Draw a call for the current third on the first awake step that
+    /// needs one (no draw at load, midnight or in a special path).
+    fn draw_lazy(&mut self, step_start: i64, utc_offset_seconds: i32) {
+        if self.rehomed
+            || self.sitter_started_at.is_some()
+            || self.call_expires_at.is_some()
+            || self.next_call_at.is_some()
+            || self.calls_started_today >= MAX_CALLS_PER_DAY
+        {
+            return;
+        }
+        let (day, idx) = third_of(step_start, utc_offset_seconds);
+        if day * 3 + idx as i64 <= self.last_attempt_third {
+            return;
+        }
+        self.next_call_at = self.draw_in_third(day, idx, step_start + 60, utc_offset_seconds);
+    }
+
+    /// After a missed attempt or a cancelled/expired call, draw the
+    /// following third's attempt, if there is one.
+    fn draw_next_third(&mut self, step_start: i64, utc_offset_seconds: i32) {
+        if self.rehomed
+            || self.sitter_started_at.is_some()
+            || self.call_expires_at.is_some()
+            || self.calls_started_today >= MAX_CALLS_PER_DAY
+        {
+            self.next_call_at = None;
+            return;
+        }
+        let (day, idx) = third_of(step_start, utc_offset_seconds);
+        // If this third has not attempted yet (e.g. a call started in the
+        // previous third expired just after the boundary), draw for it.
+        if day * 3 + idx as i64 > self.last_attempt_third {
+            if let Some(scheduled) =
+                self.draw_in_third(day, idx, step_start + 60, utc_offset_seconds)
+            {
+                self.next_call_at = Some(scheduled);
+                return;
+            }
+        }
+        if idx >= 2 {
+            self.next_call_at = None;
+            return;
+        }
+        let next_start = local_to_unix(
+            day,
+            AWAKE_START_MINUTE + (idx as i64 + 1) * THIRD_MINUTES,
+            utc_offset_seconds,
+        );
+        self.next_call_at = self.draw_in_third(day, idx + 1, next_start, utc_offset_seconds);
+    }
+
+    /// Draw on sitter resume: current third if it has not attempted yet,
+    /// otherwise the next third (or none).
+    fn draw_on_resume(&mut self, reference: i64, utc_offset_seconds: i32) {
+        if self.rehomed
+            || self.sitter_started_at.is_some()
+            || self.call_expires_at.is_some()
+            || self.next_call_at.is_some()
+            || self.calls_started_today >= MAX_CALLS_PER_DAY
+            || !Self::is_awake_at(reference, utc_offset_seconds)
+        {
+            return;
+        }
+        let (day, idx) = third_of(reference, utc_offset_seconds);
+        if day * 3 + idx as i64 > self.last_attempt_third {
+            self.next_call_at = self.draw_in_third(day, idx, reference + 60, utc_offset_seconds);
+            if self.next_call_at.is_some() {
+                return;
+            }
+        }
+        self.draw_next_third(reference, utc_offset_seconds);
+    }
+
+    fn resolve_attempt(&mut self, scheduled: i64, step_start: i64, utc_offset_seconds: i32) {
+        let (day, idx) = third_of(scheduled, utc_offset_seconds);
+        self.last_attempt_third = day * 3 + idx as i64;
+        let eligible = Self::is_awake_at(step_start, utc_offset_seconds)
+            && !self.is_sick()
+            && !self.rehomed
+            && self.sitter_started_at.is_none()
+            && self.calls_started_today < MAX_CALLS_PER_DAY
+            && self.fullness > 50 * STAT_SCALE
+            && self.happiness > 50 * STAT_SCALE
+            && self.cleanliness > 50 * STAT_SCALE;
+        if eligible {
+            self.call_expires_at = Some(step_start.saturating_add(CALL_DURATION_SECS));
+            self.calls_started_today += 1;
+        } else {
+            self.draw_next_third(step_start, utc_offset_seconds);
+        }
+    }
+
+    /// Draw a random minute in third `idx` of local `day`, at or after
+    /// `first_allowed` (minute-aligned Unix seconds). Returns `None` if
+    /// no minute in the third remains.
+    fn draw_in_third(
+        &mut self,
+        day: i64,
+        idx: usize,
+        first_allowed: i64,
+        utc_offset_seconds: i32,
+    ) -> Option<i64> {
+        let start_minute = AWAKE_START_MINUTE + idx as i64 * THIRD_MINUTES;
+        let first_minute = local_minute_of_day(first_allowed, utc_offset_seconds).max(start_minute);
+        let count = (start_minute + THIRD_MINUTES) - first_minute;
+        if count <= 0 {
+            return None;
+        }
+        let picked = first_minute + (self.next_rng() % count as u64) as i64;
+        Some(local_to_unix(day, picked, utc_offset_seconds))
+    }
+
+    fn next_rng(&mut self) -> u64 {
+        self.rng_state = self.rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        mix64(self.rng_state)
     }
 
     fn refuse_if_rehomed_or_sitter(&self) -> Result<(), Refusal> {
@@ -333,6 +591,8 @@ impl Pet {
             return Err(Refusal::Sick);
         }
         self.sitter_started_at = Some(now);
+        self.call_expires_at = None;
+        self.next_call_at = None;
         Ok(())
     }
 
@@ -343,12 +603,49 @@ impl Pet {
         let was_active = self.sitter_started_at.is_some();
         self.advance_to(now, utc_offset_seconds);
         if was_active {
-            self.sitter_started_at = None;
+            if self.sitter_started_at.is_some() {
+                // Still active (expiry not reached): resume now and draw.
+                self.sitter_started_at = None;
+                self.draw_on_resume(self.last_simulated, utc_offset_seconds);
+            }
+            // Otherwise advance_to already ended it at expiry and drew.
             Ok(())
         } else {
             Err(Refusal::SitterNotActive)
         }
     }
+}
+
+fn local_day_of(now: i64, utc_offset_seconds: i32) -> i64 {
+    now.saturating_add(utc_offset_seconds as i64)
+        .div_euclid(86_400)
+}
+
+fn local_minute_of_day(now: i64, utc_offset_seconds: i32) -> i64 {
+    now.saturating_add(utc_offset_seconds as i64)
+        .rem_euclid(86_400)
+        / 60
+}
+
+/// (Local day, third index) of a minute in the awake window; panics
+/// only if called for a non-awake minute, which callers guard against
+/// by checking awake first. Thirds are clamped so a 22:00 reference
+/// (handled by callers) never reaches here.
+fn third_of(now: i64, utc_offset_seconds: i32) -> (i64, usize) {
+    let minute = local_minute_of_day(now, utc_offset_seconds);
+    let idx = ((minute - AWAKE_START_MINUTE) / THIRD_MINUTES).clamp(0, 2) as usize;
+    (local_day_of(now, utc_offset_seconds), idx)
+}
+
+fn local_to_unix(day: i64, minute_of_day: i64, utc_offset_seconds: i32) -> i64 {
+    day * 86_400 + minute_of_day * 60 - utc_offset_seconds as i64
+}
+
+/// splitmix64 finaliser: a deterministic 64-bit mix.
+fn mix64(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
 }
 
 fn local_hour(now: i64, utc_offset_seconds: i32) -> u32 {
@@ -887,5 +1184,212 @@ mod tests {
         assert!(!big.is_sitter_active());
         assert_stats(&stepwise, pts(84), pts(90), pts(92), MAX_STAT);
         assert_stats(&big, pts(84), pts(90), pts(92), MAX_STAT);
+    }
+
+    // --- Call scheduling (M5 step 1) ---
+
+    fn seeded(seed: u64) -> Pet {
+        Pet::new_with_seed(DOG, T_08, seed)
+    }
+
+    fn care(pet: &mut Pet, now: i64) {
+        let _ = pet.clean(now, 0);
+        let _ = pet.feed(now, 0);
+        let _ = pet.play(now, 0);
+    }
+
+    fn advance_until_next_call(pet: &mut Pet) -> i64 {
+        for _ in 0..400 {
+            pet.advance_to(pet.last_simulated() + 60, 0);
+            if pet.next_call_at().is_some() {
+                return pet.next_call_at().unwrap();
+            }
+        }
+        panic!("no call scheduled");
+    }
+
+    fn advance_until_call(pet: &mut Pet) {
+        for _ in 0..400 {
+            pet.advance_to(pet.last_simulated() + 60, 0);
+            if pet.is_call_active() {
+                return;
+            }
+        }
+        panic!("no call started");
+    }
+
+    #[test]
+    fn fixed_seed_draws_the_same_call_in_the_first_third() {
+        let mut a = seeded(42);
+        let mut b = seeded(42);
+        a.advance_to(T_08 + 60, 0);
+        b.advance_to(T_08 + 60, 0);
+        assert_eq!(a.next_call_at(), b.next_call_at());
+        let scheduled = a.next_call_at().unwrap();
+        assert!(scheduled > T_08 && scheduled <= T_08 + 4 * HOUR + 40 * 60);
+        assert_eq!(a.last_attempt_third(), -1);
+    }
+
+    #[test]
+    fn eligible_pet_gets_a_call_that_expires_after_15_minutes() {
+        let mut pet = seeded(7);
+        advance_until_call(&mut pet);
+        let expires = pet.call_expires_at().unwrap();
+        assert_eq!(expires, pet.last_simulated() + 840); // last step already advanced 60 past the start
+        assert_eq!(pet.calls_started_today(), 1);
+        pet.advance_to(expires - 1, 0);
+        assert!(pet.is_call_active());
+        pet.advance_to(expires, 0);
+        assert!(!pet.is_call_active());
+        assert_eq!(pet.calls_started_today(), 1);
+        assert!(pet.next_call_at().is_some());
+    }
+
+    #[test]
+    fn ineligible_attempt_is_missed_once_with_no_second_try_that_third() {
+        let mut pet = seeded(7);
+        let scheduled = advance_until_next_call(&mut pet);
+        let first_third_start = T_08;
+        assert!(scheduled > first_third_start && scheduled <= first_third_start + 280 * 60);
+        pet.fullness = pts(50); // not strictly above 50
+        pet.advance_to(scheduled + 60, 0);
+        assert!(!pet.is_call_active());
+        assert_eq!(pet.calls_started_today(), 0);
+        let next = pet.next_call_at().expect("next third drawn");
+        assert!(next >= first_third_start + 280 * 60, "next third only");
+    }
+
+    #[test]
+    fn sick_pet_misses_the_attempt() {
+        let mut pet = seeded(7);
+        let scheduled = advance_until_next_call(&mut pet);
+        pet.advance_to(scheduled, 0);
+        pet.health = pts(49);
+        pet.advance_to(scheduled + 60, 0);
+        assert!(!pet.is_call_active());
+        assert_eq!(pet.calls_started_today(), 0);
+    }
+
+    #[test]
+    fn sitter_clears_the_schedule_and_draws_again_on_resume() {
+        let mut pet = seeded(7);
+        let scheduled = advance_until_next_call(&mut pet);
+        assert_eq!(pet.start_sitter(pet.last_simulated(), 0), Ok(()));
+        assert_eq!(pet.next_call_at(), None);
+        assert!(!pet.is_call_active());
+        let end = pet.last_simulated() + 30 * 60;
+        assert_eq!(pet.end_sitter(end, 0), Ok(()));
+        let redrawn = pet.next_call_at().expect("drawn on resume");
+        assert!(redrawn > end && redrawn <= T_08 + 280 * 60, "same third");
+        assert_eq!(pet.calls_started_today(), 0);
+        let _ = scheduled;
+    }
+
+    #[test]
+    fn resume_after_an_attempt_in_this_third_draws_the_next_third() {
+        let mut pet = seeded(7);
+        advance_until_next_call(&mut pet);
+        let now = pet.last_simulated();
+        // Pretend this third already had its attempt.
+        pet.last_attempt_third = local_day_of(now, 0) * 3;
+        assert_eq!(pet.start_sitter(now, 0), Ok(()));
+        assert_eq!(pet.end_sitter(now + 600, 0), Ok(()));
+        let next = pet.next_call_at().expect("next third drawn");
+        assert!(next >= T_08 + 280 * 60);
+    }
+
+    #[test]
+    fn sitter_start_cancels_an_active_call() {
+        let mut pet = seeded(7);
+        advance_until_call(&mut pet);
+        assert_eq!(pet.start_sitter(pet.last_simulated(), 0), Ok(()));
+        assert!(!pet.is_call_active());
+        assert_eq!(pet.next_call_at(), None);
+    }
+
+    #[test]
+    fn active_call_ends_on_sleep_sickness_and_rehoming_but_not_a_low_stat() {
+        // Sleep: pin the call past 22:00.
+        let mut pet = seeded(7);
+        advance_until_call(&mut pet);
+        pet.call_expires_at = Some(T_08 + 14 * HOUR + HOUR);
+        pet.advance_to(T_08 + 14 * HOUR + 60, 0);
+        assert!(!pet.is_call_active());
+        assert_eq!(pet.next_call_at(), None);
+
+        // Sickness after decay.
+        let mut pet = seeded(7);
+        advance_until_call(&mut pet);
+        pet.health = pts(49);
+        pet.advance_to(pet.last_simulated() + 60, 0);
+        assert!(!pet.is_call_active());
+        assert!(pet.next_call_at().is_some());
+
+        // Rehoming after decay.
+        let mut pet = seeded(7);
+        advance_until_call(&mut pet);
+        pet.fullness = MIN_STAT;
+        pet.cleanliness = MIN_STAT;
+        pet.health = 2;
+        pet.advance_to(pet.last_simulated() + 60, 0);
+        assert!(pet.is_rehomed());
+        assert!(!pet.is_call_active());
+        assert_eq!(pet.next_call_at(), None);
+
+        // A stat merely at 50 does not cancel.
+        let mut pet = seeded(7);
+        advance_until_call(&mut pet);
+        pet.call_expires_at = Some(pet.last_simulated() + 900);
+        pet.fullness = pts(50);
+        pet.advance_to(pet.last_simulated() + 60, 0);
+        assert!(pet.is_call_active());
+    }
+
+    #[test]
+    fn three_calls_per_day_is_the_daily_limit() {
+        let mut pet = seeded(7);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut max_seen = 0;
+        for minute in 1..=3 * 24 * 60 {
+            let now = T_08 + minute * 60;
+            pet.advance_to(now, 0);
+            if minute % 60 == 0 {
+                care(&mut pet, now);
+            }
+            if pet.last_attempt_third() != -1 {
+                seen.insert(pet.last_attempt_third());
+            }
+            max_seen = max_seen.max(pet.calls_started_today());
+            assert!(pet.calls_started_today() <= 3);
+        }
+        assert_eq!(seen.len(), 9);
+        assert_eq!(max_seen, 3);
+    }
+
+    #[test]
+    fn offset_changes_never_allow_a_fourth_call() {
+        let mut pet = seeded(7);
+        pet.advance_to(T_08 + 60, 0);
+        pet.calls_started_today = 3;
+        pet.call_day = local_day_of(T_08, 0);
+        pet.next_call_at = None;
+        for offset in [3600, -3600, 7200, 0] {
+            pet.advance_to(pet.last_simulated() + 60, offset);
+            assert_eq!(pet.calls_started_today(), 3);
+            assert_eq!(pet.next_call_at(), None);
+            assert!(!pet.is_call_active());
+        }
+    }
+
+    #[test]
+    fn call_scheduling_matches_second_by_second_and_one_big_advance() {
+        let end = T_08 + 2 * DAY;
+        let mut stepwise = seeded(99);
+        for now in (T_08 + 1)..=end {
+            stepwise.advance_to(now, 0);
+        }
+        let mut big = seeded(99);
+        big.advance_to(end, 0);
+        assert_eq!(stepwise, big);
     }
 }
