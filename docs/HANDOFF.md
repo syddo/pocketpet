@@ -1,45 +1,53 @@
-# Pocket Pet: Handoff (25 Dec 2026)
+# Pocket Pet: Handoff (26 Dec 2026)
 
 ## Next goal
-Close M1, then start M2 (pet logic, including the sitter rules).
+Confirm macOS CI is green, then M5 (training).
 
 ## Project
 - Retro virtual pet in Rust + macroquad 0.4.16, desktop (macOS, Windows, Linux).
-- All code and art by local models. Folder: ~/vibecode/pocket-pet. Code goes to my GitHub over SSH; the model never pushes.
+- All code and art by local models. Folder: ~/vibecode/pocket-pet. Code goes to GitHub over SSH; the model never pushes.
 - "Pocket Pet" is a placeholder name. No licence yet.
-- docs/SPEC.md and docs/MILESTONES.md in the repo are the source of truth.
+- docs/SPEC.md and docs/MILESTONES.md are the source of truth.
 - Machine: M5 Pro Mac, 48GB.
 
-## Models and tools
-- Main coder: Muse (muse-glimmer-1.5:30b-nvfp4, 64k) in opencode.
-- Qwen4-35B-A3B could not finish M0 at 64k: it compacted, then hit the output token limit.
-- Claude Code with local Muse kept compacting at 64k, so I went back to opencode.
-
 ## Status
-- M0 done: I kept Muse's dog. Merged to main and pushed.
-- M1: window, idle animation and ground strip built by Muse. It looks okay to me.
-  - Background #A9BCC2, ground #6E5A3E.
-  - The dog floated one pixel above the ground; it looks fine now.
+- M0 to M4 done. M4 step 6 commit: 22f3881. M4 boxes are ticked.
+- fmt, clippy and tests are clean (reported by Muse).
+- Tested by hand: all actions work, quit/reopen catches up.
+- CI: green except **macOS, still pending**.
+- Save file: ~/Library/Application Support/Pocket-Pet/pocket-pet.json (version 1; stats are 120 units per point).
 
-## To confirm before M2
-- [ ] `git status` is clean and M1 is pushed.
-- [ ] CI is green on macOS, Windows and Linux.
-- [ ] Tail wags and the dog stays sharp when the window is resized.
-- [ ] M1 boxes in docs/MILESTONES.md are ticked, if the model is meant to tick them.
-- [ ] `git log --oneline` shows the spec changes: setup answers, rehoming (pets never die), pet sitter, training.
+## Open items
+- [ ] macOS CI finishes green.
+- [ ] Sprites are placeholders (sick, sitter and eat were redone once). May redo later with Claude or GPT; that changes the local-models rule, so update the spec first.
+- [ ] Cmd+Q exit save not checked by hand (the 60 s save limits any loss).
 
 ## Milestones
-M0 art spike (done), M1 window (closing), M2 pet logic, M3 save and catch-up, M4 playable (sitter button and art), M5 training, M6 farewell card and tuning, M7 cat, M8 installers.
+M0 to M4 done, **M5 training (next)**, M6 farewell card and tuning, M7 cat, M8 installers.
 
-## Rules that matter for M2
-- Pets never die: at health 0 the pet leaves for a new forever home. No death in text, art or code.
-- Pet sitter: freezes needs for up to 14 days; not for sick or rehomed pets.
+## M5 scope (check against SPEC)
+- Train action, calls, PRNG and "sit".
+- Confused and sit sprites.
+- Save format gains training state.
 
-## M2 prompt for Muse (fresh session)
+## Things to check in Muse's M5 plan
+- The existing version 1 save loads with the same dog: not treated as corrupt, not reset.
+- A newer or bad save is still backed up, never overwritten.
+- PRNG is testable with a fixed seed; pet-core still reads no clock.
+- Training is refused when rehomed, and follows SPEC for asleep, sick and sitter.
+- No death wording.
+
+## Working with Muse
+- muse-glimmer-1.5:30b-nvfp4, 64k, in opencode. Medium thinking; High only when stuck.
+- Save the approved plan to docs/M5-PLAN.md, then a fresh session per step.
+- One commit per step after fmt, clippy and tests pass, then stop.
+
+## M5 prompt for Muse (fresh session)
 ```text
-Read AGENTS.md, docs/SPEC.md and docs/MILESTONES.md. M0 and M1 are complete. Implement milestone M2 only.
-Give me a short plan first and wait for my OK.
+Read AGENTS.md, docs/SPEC.md and docs/MILESTONES.md. M0 to M4 are complete. Plan milestone M5 only.
+Split the plan into small steps, one commit each. Include how an existing version 1 save is loaded.
+Keep the plan short and wait for my OK.
 ```
 
 ## For the new chat
-Attach this file and paste Muse's M2 plan. For visual feedback, attach a screenshot.
+Attach this file and paste Muse's M5 plan. Describe visuals in words where possible; images use up limits quickly.
