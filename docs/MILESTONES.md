@@ -37,7 +37,7 @@ Stop here if it does not. Try the other model, 16 x 16, or a simpler creature.
 - [x] At 3 training points the pet learns "sit" and performs it now and then when idle.
 - [x] Tests for call conditions, the daily limit, expiry, both Train outcomes, Train refusals, and catch-up equality (live play and catch-up give the same calls).
 - [x] Calling, confused and sit sprites, with animation priority as in SPEC section 6.
-- [ ] A calling pet is clearly visible on screen while a call is active.
+- [x] A calling pet is clearly visible on screen while a call is active.
 
 ## M6: Rehoming and tuning
 - [ ] Farewell card and welcoming a new pet.
