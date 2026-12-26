@@ -194,6 +194,26 @@ async fn main() {
         include_str!("../../../assets/dog/eat.sprite"),
         &palette,
     );
+    let sleep_frames = load_sprite_frames(
+        "assets/dog/sleep.sprite",
+        include_str!("../../../assets/dog/sleep.sprite"),
+        &palette,
+    );
+    let sick_frames = load_sprite_frames(
+        "assets/dog/sick.sprite",
+        include_str!("../../../assets/dog/sick.sprite"),
+        &palette,
+    );
+    let rehomed_frames = load_sprite_frames(
+        "assets/dog/rehomed.sprite",
+        include_str!("../../../assets/dog/rehomed.sprite"),
+        &palette,
+    );
+    let sitter_frames = load_sprite_frames(
+        "assets/dog/sitter.sprite",
+        include_str!("../../../assets/dog/sitter.sprite"),
+        &palette,
+    );
     // Eat animation runs until this `get_time()`; 0.0 means it is not playing.
     let mut eating_until: f64 = 0.0;
     // One-line refusal feedback and when it expires; None means none showing.
@@ -303,14 +323,18 @@ async fn main() {
         }
 
         // Centred in virtual-canvas coordinates: (160 - 24) / 2, (144 - 24) / 2.
-        // Step 3 draws idle except for the brief eat animation after a
-        // successful Feed; other state animations come in step 4.
+        // `select_animation` applies the priority from SPEC section 6
+        // (rehomed > sitter > asleep > eating > sick > idle); calling,
+        // confused and sit come in M5.
         let eating = get_time() < eating_until;
         let animation = ui::select_animation(ui::animation_state_for(&pet, now, offset, eating));
-        let frames = if animation == ui::Animation::Eat {
-            &eat_frames
-        } else {
-            &idle_frames
+        let frames = match animation {
+            ui::Animation::Idle => &idle_frames,
+            ui::Animation::Eat => &eat_frames,
+            ui::Animation::Sleep => &sleep_frames,
+            ui::Animation::Sick => &sick_frames,
+            ui::Animation::Rehomed => &rehomed_frames,
+            ui::Animation::Sitter => &sitter_frames,
         };
         let frame = &frames[(get_time() / FRAME_DURATION) as usize % frames.len()];
         draw_texture_ex(
@@ -433,6 +457,46 @@ mod tests {
         // A fractional negative origin floors away from zero: -29.5 -> -30.
         assert_eq!(canvas_layout(101.0, 100.0).origin_x, -30.0);
         assert_eq!(canvas_layout(0.0, 0.0).scale, 1);
+    }
+
+    #[test]
+    fn all_built_in_dog_sprites_parse_with_two_frames() {
+        let palette = Palette::parse(
+            "assets/palette.txt",
+            include_str!("../../../assets/palette.txt"),
+        )
+        .unwrap();
+        let sprites: [(&str, &str); 6] = [
+            (
+                "assets/dog/idle.sprite",
+                include_str!("../../../assets/dog/idle.sprite"),
+            ),
+            (
+                "assets/dog/eat.sprite",
+                include_str!("../../../assets/dog/eat.sprite"),
+            ),
+            (
+                "assets/dog/sleep.sprite",
+                include_str!("../../../assets/dog/sleep.sprite"),
+            ),
+            (
+                "assets/dog/sick.sprite",
+                include_str!("../../../assets/dog/sick.sprite"),
+            ),
+            (
+                "assets/dog/rehomed.sprite",
+                include_str!("../../../assets/dog/rehomed.sprite"),
+            ),
+            (
+                "assets/dog/sitter.sprite",
+                include_str!("../../../assets/dog/sitter.sprite"),
+            ),
+        ];
+        for (name, contents) in sprites {
+            let sprite = Sprite::parse(name, contents, &palette)
+                .unwrap_or_else(|err| panic!("{name} should parse: {err}"));
+            assert_eq!(sprite.frames.len(), 2, "{name} should have 2 frames");
+        }
     }
 
     #[test]
