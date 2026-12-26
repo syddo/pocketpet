@@ -194,6 +194,103 @@ pub fn button_at_screen(
     to_virtual(scale, origin_x, origin_y, screen_x, screen_y).and_then(|(x, y)| button_at(x, y))
 }
 
+pub const SITTER_BUTTON_X: f32 = 4.0;
+pub const SITTER_BUTTON_Y: f32 = 90.0;
+pub const SITTER_BUTTON_WIDTH: f32 = 152.0;
+pub const SITTER_BUTTON_HEIGHT: f32 = 14.0;
+
+/// The pet-sitter button, in the gap between the ground and the care
+/// buttons. Its label depends on whether sitter mode is active.
+pub fn sitter_button_rect() -> Rect {
+    Rect {
+        x: SITTER_BUTTON_X,
+        y: SITTER_BUTTON_Y,
+        width: SITTER_BUTTON_WIDTH,
+        height: SITTER_BUTTON_HEIGHT,
+    }
+}
+
+pub fn sitter_button_label(sitter_active: bool) -> &'static str {
+    if sitter_active {
+        "I'm home"
+    } else {
+        "Pet sitter"
+    }
+}
+
+pub fn sitter_button_at(x: f32, y: f32) -> bool {
+    sitter_button_rect().contains(x, y)
+}
+
+pub fn sitter_button_at_screen(
+    scale: f32,
+    origin_x: f32,
+    origin_y: f32,
+    screen_x: f32,
+    screen_y: f32,
+) -> bool {
+    to_virtual(scale, origin_x, origin_y, screen_x, screen_y)
+        .is_some_and(|(x, y)| sitter_button_at(x, y))
+}
+
+pub const CONFIRMATION_PANEL_X: f32 = 25.0;
+pub const CONFIRMATION_PANEL_Y: f32 = 48.0;
+pub const CONFIRMATION_PANEL_WIDTH: f32 = 110.0;
+pub const CONFIRMATION_PANEL_HEIGHT: f32 = 52.0;
+pub const CONFIRMATION_BUTTON_Y: f32 = 84.0;
+pub const CONFIRMATION_BUTTON_WIDTH: f32 = 48.0;
+pub const CONFIRMATION_BUTTON_HEIGHT: f32 = 14.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SitterConfirmationButton {
+    Confirm,
+    Cancel,
+}
+
+pub fn confirmation_panel_rect() -> Rect {
+    Rect {
+        x: CONFIRMATION_PANEL_X,
+        y: CONFIRMATION_PANEL_Y,
+        width: CONFIRMATION_PANEL_WIDTH,
+        height: CONFIRMATION_PANEL_HEIGHT,
+    }
+}
+
+pub fn confirmation_button_rect(button: SitterConfirmationButton) -> Rect {
+    let x = match button {
+        SitterConfirmationButton::Confirm => CONFIRMATION_PANEL_X + 6.0,
+        SitterConfirmationButton::Cancel => {
+            CONFIRMATION_PANEL_X + CONFIRMATION_PANEL_WIDTH - CONFIRMATION_BUTTON_WIDTH - 6.0
+        }
+    };
+    Rect {
+        x,
+        y: CONFIRMATION_BUTTON_Y,
+        width: CONFIRMATION_BUTTON_WIDTH,
+        height: CONFIRMATION_BUTTON_HEIGHT,
+    }
+}
+
+pub fn confirmation_button_at(x: f32, y: f32) -> Option<SitterConfirmationButton> {
+    [
+        SitterConfirmationButton::Confirm,
+        SitterConfirmationButton::Cancel,
+    ]
+    .into_iter()
+    .find(|b| confirmation_button_rect(*b).contains(x, y))
+}
+
+pub fn confirmation_button_at_screen(
+    scale: f32,
+    origin_x: f32,
+    origin_y: f32,
+    screen_x: f32,
+    screen_y: f32,
+) -> Option<SitterConfirmationButton> {
+    to_virtual(scale, origin_x, origin_y, screen_x, screen_y)
+        .and_then(|(x, y)| confirmation_button_at(x, y))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,6 +472,86 @@ mod tests {
         assert_eq!(button_at(41.0, 124.0), None);
         assert_eq!(button_at(80.0, 116.0), None);
         assert_eq!(button_at(41.0, 100.0), None);
+    }
+
+    #[test]
+    fn sitter_button_rect_label_and_hit_testing() {
+        assert_eq!(
+            sitter_button_rect(),
+            Rect {
+                x: 4.0,
+                y: 90.0,
+                width: 152.0,
+                height: 14.0,
+            }
+        );
+        assert_eq!(sitter_button_label(false), "Pet sitter");
+        assert_eq!(sitter_button_label(true), "I'm home");
+        assert!(sitter_button_at(80.0, 97.0));
+        assert!(sitter_button_at(4.0, 90.0));
+        assert!(!sitter_button_at(156.0, 97.0));
+        assert!(!sitter_button_at(80.0, 104.0));
+        // After a resize, the same virtual point is found on screen.
+        assert!(sitter_button_at_screen(4.0, 80.0, 12.0, 400.0, 400.0));
+        assert!(!sitter_button_at_screen(4.0, 80.0, 12.0, 400.0, 428.0));
+        assert!(!sitter_button_at_screen(4.0, 0.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn confirmation_panel_and_buttons_are_inside_the_canvas() {
+        let panel = confirmation_panel_rect();
+        assert_eq!(
+            panel,
+            Rect {
+                x: 25.0,
+                y: 48.0,
+                width: 110.0,
+                height: 52.0,
+            }
+        );
+        assert_eq!(
+            confirmation_button_rect(SitterConfirmationButton::Confirm),
+            Rect {
+                x: 31.0,
+                y: 84.0,
+                width: 48.0,
+                height: 14.0,
+            }
+        );
+        assert_eq!(
+            confirmation_button_rect(SitterConfirmationButton::Cancel),
+            Rect {
+                x: 81.0,
+                y: 84.0,
+                width: 48.0,
+                height: 14.0,
+            }
+        );
+        for rect in [
+            panel,
+            confirmation_button_rect(SitterConfirmationButton::Confirm),
+            confirmation_button_rect(SitterConfirmationButton::Cancel),
+        ] {
+            assert!(rect.x >= 0.0 && rect.y >= 0.0);
+            assert!(rect.x + rect.width <= CANVAS_WIDTH && rect.y + rect.height <= CANVAS_HEIGHT);
+        }
+        assert_eq!(
+            confirmation_button_at(55.0, 91.0),
+            Some(SitterConfirmationButton::Confirm)
+        );
+        assert_eq!(
+            confirmation_button_at(105.0, 91.0),
+            Some(SitterConfirmationButton::Cancel)
+        );
+        assert_eq!(confirmation_button_at(80.0, 91.0), None);
+        assert_eq!(
+            confirmation_button_at_screen(4.0, 80.0, 12.0, 300.0, 376.0),
+            Some(SitterConfirmationButton::Confirm)
+        );
+        assert_eq!(
+            confirmation_button_at_screen(4.0, 80.0, 12.0, 300.0, 432.0),
+            None
+        );
     }
 
     #[test]

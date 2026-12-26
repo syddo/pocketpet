@@ -144,6 +144,23 @@ fn bar_color(bar: ui::StatBar) -> Color {
     }
 }
 
+/// Save the pet, unless saving is blocked, and restart the periodic-save
+/// clock. Used after every action that changes (or attempts to change) state.
+fn persist(
+    pet: &mut pet_core::Pet,
+    now: i64,
+    offset: i32,
+    save_blocked: bool,
+    last_save_at: &mut f64,
+) {
+    if !save_blocked {
+        if let Some(dir) = app_data_dir() {
+            let _ = save(&dir, pet, now, offset);
+            *last_save_at = get_time();
+        }
+    }
+}
+
 /// Run one care action through the existing core rules.
 fn do_action(
     pet: &mut pet_core::Pet,
@@ -218,6 +235,9 @@ async fn main() {
     let mut eating_until: f64 = 0.0;
     // One-line refusal feedback and when it expires; None means none showing.
     let mut feedback: Option<(String, f64)> = None;
+    // Whether the "start pet sitter?" confirmation is open. While open, the
+    // pet is untouched and only confirm/cancel inputs do anything.
+    let mut confirm_sitter = false;
 
     loop {
         let (now, offset) = now_unix_and_offset();
@@ -240,9 +260,50 @@ async fn main() {
             if is_mouse_button_pressed(MouseButton::Left) {
                 message = None;
             }
+        } else if confirm_sitter {
+            // While the confirmation is open, other buttons and keys do
+            // nothing; only confirming (Enter/Y or the Confirm button)
+            // starts the sitter, and cancelling (Esc/N or Cancel) leaves
+            // the pet untouched.
+            let mut decision = None;
+            if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Y) {
+                decision = Some(ui::SitterConfirmationButton::Confirm);
+            } else if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::N) {
+                decision = Some(ui::SitterConfirmationButton::Cancel);
+            } else if is_mouse_button_pressed(MouseButton::Left) {
+                let (mouse_x, mouse_y) = mouse_position();
+                decision = ui::confirmation_button_at_screen(
+                    scale,
+                    layout.origin_x,
+                    layout.origin_y,
+                    mouse_x,
+                    mouse_y,
+                );
+            }
+            match decision {
+                Some(ui::SitterConfirmationButton::Confirm) => {
+                    confirm_sitter = false;
+                    if let Err(refusal) = pet.start_sitter(now, offset) {
+                        feedback = Some((
+                            format!("Refused: {refusal}"),
+                            get_time() + FEEDBACK_DURATION_SECS,
+                        ));
+                    }
+                    persist(&mut pet, now, offset, save_blocked, &mut last_save_at);
+                }
+                Some(ui::SitterConfirmationButton::Cancel) => {
+                    confirm_sitter = false;
+                }
+                None => {}
+            }
         } else {
+            // Sitter request: while active, end immediately with no
+            // confirmation; otherwise only open the confirmation.
+            let mut sitter_requested = false;
             let mut pressed = None;
-            if is_key_pressed(KeyCode::F) {
+            if is_key_pressed(KeyCode::S) {
+                sitter_requested = true;
+            } else if is_key_pressed(KeyCode::F) {
                 pressed = Some(ui::Button::Feed);
             } else if is_key_pressed(KeyCode::P) {
                 pressed = Some(ui::Button::Play);
@@ -252,10 +313,37 @@ async fn main() {
                 pressed = Some(ui::Button::Medicine);
             } else if is_mouse_button_pressed(MouseButton::Left) {
                 let (mouse_x, mouse_y) = mouse_position();
-                pressed =
-                    ui::button_at_screen(scale, layout.origin_x, layout.origin_y, mouse_x, mouse_y);
+                if ui::sitter_button_at_screen(
+                    scale,
+                    layout.origin_x,
+                    layout.origin_y,
+                    mouse_x,
+                    mouse_y,
+                ) {
+                    sitter_requested = true;
+                } else {
+                    pressed = ui::button_at_screen(
+                        scale,
+                        layout.origin_x,
+                        layout.origin_y,
+                        mouse_x,
+                        mouse_y,
+                    );
+                }
             }
-            if let Some(button) = pressed {
+            if sitter_requested {
+                if pet.is_sitter_active() {
+                    if let Err(refusal) = pet.end_sitter(now, offset) {
+                        feedback = Some((
+                            format!("Refused: {refusal}"),
+                            get_time() + FEEDBACK_DURATION_SECS,
+                        ));
+                    }
+                    persist(&mut pet, now, offset, save_blocked, &mut last_save_at);
+                } else {
+                    confirm_sitter = true;
+                }
+            } else if let Some(button) = pressed {
                 match do_action(&mut pet, button, now, offset) {
                     Ok(()) => {
                         if button == ui::Button::Feed {
@@ -270,12 +358,7 @@ async fn main() {
                     }
                 }
                 // Save after every action, successful or refused.
-                if let Some(dir) = app_data_dir() {
-                    if !save_blocked {
-                        let _ = save(&dir, &mut pet, now, offset);
-                        last_save_at = get_time();
-                    }
-                }
+                persist(&mut pet, now, offset, save_blocked, &mut last_save_at);
             }
         }
         if is_quit_requested() {
@@ -348,7 +431,7 @@ async fn main() {
             },
         );
 
-        // One-line refusal feedback below the ground, above the buttons.
+        // One-line refusal feedback above the pet, below the stat bars.
         if let Some((text, until)) = &feedback {
             if get_time() >= *until {
                 feedback = None;
@@ -356,7 +439,7 @@ async fn main() {
                 draw_text(
                     text,
                     layout.origin_x + 4.0 * scale,
-                    layout.origin_y + 102.0 * scale,
+                    layout.origin_y + 54.0 * scale,
                     8.0 * scale,
                     FEEDBACK_COLOR,
                 );
@@ -384,6 +467,93 @@ async fn main() {
                 8.0 * scale,
                 TEXT_COLOR,
             );
+        }
+        // Pet-sitter button, above the care buttons.
+        let sitter_rect = ui::sitter_button_rect();
+        let x = layout.origin_x + sitter_rect.x * scale;
+        let y = layout.origin_y + sitter_rect.y * scale;
+        draw_rectangle(
+            x,
+            y,
+            sitter_rect.width * scale,
+            sitter_rect.height * scale,
+            BUTTON_COLOR,
+        );
+        draw_rectangle_lines(
+            x,
+            y,
+            sitter_rect.width * scale,
+            sitter_rect.height * scale,
+            1.0 * scale,
+            BUTTON_BORDER_COLOR,
+        );
+        draw_text(
+            ui::sitter_button_label(pet.is_sitter_active()),
+            x + 8.0 * scale,
+            y + (sitter_rect.height - 4.0) * scale,
+            8.0 * scale,
+            TEXT_COLOR,
+        );
+
+        if confirm_sitter {
+            let panel = ui::confirmation_panel_rect();
+            let px = layout.origin_x + panel.x * scale;
+            let py = layout.origin_y + panel.y * scale;
+            draw_rectangle(
+                px,
+                py,
+                panel.width * scale,
+                panel.height * scale,
+                Color::new(0.85, 0.82, 0.70, 0.95),
+            );
+            draw_rectangle_lines(
+                px,
+                py,
+                panel.width * scale,
+                panel.height * scale,
+                1.0 * scale,
+                BUTTON_BORDER_COLOR,
+            );
+            draw_text(
+                "Start a pet sitter?",
+                px + 8.0 * scale,
+                py + 18.0 * scale,
+                8.0 * scale,
+                TEXT_COLOR,
+            );
+            for button in [
+                ui::SitterConfirmationButton::Confirm,
+                ui::SitterConfirmationButton::Cancel,
+            ] {
+                let rect = ui::confirmation_button_rect(button);
+                let bx = layout.origin_x + rect.x * scale;
+                let by = layout.origin_y + rect.y * scale;
+                draw_rectangle(
+                    bx,
+                    by,
+                    rect.width * scale,
+                    rect.height * scale,
+                    BUTTON_COLOR,
+                );
+                draw_rectangle_lines(
+                    bx,
+                    by,
+                    rect.width * scale,
+                    rect.height * scale,
+                    1.0 * scale,
+                    BUTTON_BORDER_COLOR,
+                );
+                draw_text(
+                    match button {
+                        ui::SitterConfirmationButton::Confirm => "Yes",
+                        ui::SitterConfirmationButton::Cancel => "No",
+                    },
+                    bx + 8.0 * scale,
+                    by + (rect.height - 4.0) * scale,
+                    8.0 * scale,
+                    TEXT_COLOR,
+                );
+            }
         }
         if let Some(text) = &message {
             draw_rectangle(
