@@ -642,7 +642,7 @@ fn local_to_unix(day: i64, minute_of_day: i64, utc_offset_seconds: i32) -> i64 {
 }
 
 /// splitmix64 finaliser: a deterministic 64-bit mix.
-fn mix64(mut x: u64) -> u64 {
+pub(crate) fn mix64(mut x: u64) -> u64 {
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     x ^ (x >> 31)

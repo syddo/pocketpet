@@ -237,7 +237,7 @@ mod tests {
         let mut pet = Pet::new(DOG, T_08);
         save(dir.path(), &mut pet, T_08, 0).unwrap();
         let mut json = fs::read_to_string(save_path(dir.path())).unwrap();
-        json = json.replace("\"version\": 1", "\"version\": 99");
+        json = json.replace("\"version\": 2", "\"version\": 99");
         fs::write(save_path(dir.path()), json).unwrap();
         let outcome = load(dir.path(), T_08, 0);
         assert!(outcome.message.is_some());
