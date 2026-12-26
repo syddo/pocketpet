@@ -636,7 +636,7 @@ mod tests {
             include_str!("../../../assets/palette.txt"),
         )
         .unwrap();
-        let sprites: [(&str, &str); 6] = [
+        let sprites: [(&str, &str); 9] = [
             (
                 "assets/dog/idle.sprite",
                 include_str!("../../../assets/dog/idle.sprite"),
@@ -660,6 +660,18 @@ mod tests {
             (
                 "assets/dog/sitter.sprite",
                 include_str!("../../../assets/dog/sitter.sprite"),
+            ),
+            (
+                "assets/dog/calling.sprite",
+                include_str!("../../../assets/dog/calling.sprite"),
+            ),
+            (
+                "assets/dog/confused.sprite",
+                include_str!("../../../assets/dog/confused.sprite"),
+            ),
+            (
+                "assets/dog/sit.sprite",
+                include_str!("../../../assets/dog/sit.sprite"),
             ),
         ];
         for (name, contents) in sprites {
