@@ -56,6 +56,16 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+/// What a successful `Pet::train` did. A refusal is still an `Err(Refusal)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrainOutcome {
+    /// A call was active: it earned a training point and ended.
+    AnsweredCall,
+    /// No call was active (including when the pet is sick but awake):
+    /// happiness fell by 5 and the pet is confused.
+    NotCalling,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pet {
     species: Species,
@@ -576,6 +586,26 @@ impl Pet {
         }
         self.health = clamp_stat(self.health + 30 * STAT_SCALE);
         Ok(())
+    }
+
+    /// Catch up first, then refuse when asleep, rehomed or with the sitter.
+    /// During a call, give a training point, end the call and draw the
+    /// next third's attempt. Otherwise (including when sick but awake)
+    /// happiness falls by 5, clamped at 0. Never touches health.
+    pub fn train(&mut self, now: i64, utc_offset_seconds: i32) -> Result<TrainOutcome, Refusal> {
+        self.advance_to(now, utc_offset_seconds);
+        self.refuse_if_rehomed_or_sitter()?;
+        if Self::is_asleep_at(now, utc_offset_seconds) {
+            return Err(Refusal::Asleep);
+        }
+        if self.call_expires_at.is_some() {
+            self.training_points += 1;
+            self.call_expires_at = None;
+            self.draw_next_third(self.last_simulated, utc_offset_seconds);
+            return Ok(TrainOutcome::AnsweredCall);
+        }
+        self.happiness = clamp_stat(self.happiness - 5 * STAT_SCALE);
+        Ok(TrainOutcome::NotCalling)
     }
 
     /// Catch up first, then refuse when rehomed, already active, or sick.
@@ -1391,5 +1421,106 @@ mod tests {
         let mut big = seeded(99);
         big.advance_to(end, 0);
         assert_eq!(stepwise, big);
+    }
+
+    // --- Pet::train (M5 step 3) ---
+
+    #[test]
+    fn train_during_a_call_gives_a_point_ends_the_call_and_draws_the_next_third() {
+        let mut pet = seeded(7);
+        advance_until_call(&mut pet);
+        assert_eq!(pet.calls_started_today(), 1);
+        // Health is untouched even when sick at the moment of answering:
+        // the call was already active, and Train never changes health.
+        pet.health = pts(49);
+        let now = pet.last_simulated();
+
+        assert_eq!(pet.train(now, 0), Ok(TrainOutcome::AnsweredCall));
+        assert_eq!(pet.training_points(), 1);
+        assert!(!pet.is_call_active());
+        assert_eq!(pet.health(), pts(49));
+        assert!(!pet.is_rehomed());
+        // The call already counted as started; answering draws only the
+        // next third, never a second attempt in this one.
+        assert_eq!(pet.calls_started_today(), 1);
+        let next = pet.next_call_at().expect("next third drawn");
+        assert!(next > now);
+        assert!(next >= T_08 + 280 * 60, "next third only");
+    }
+
+    #[test]
+    fn train_without_a_call_costs_happiness_and_draws_nothing() {
+        let mut pet = dog();
+        pet.happiness = pts(50);
+        pet.health = pts(70);
+        assert_eq!(pet.train(T_08, 0), Ok(TrainOutcome::NotCalling));
+        assert_eq!(pet.happiness(), pts(45));
+        assert_eq!(pet.health(), pts(70));
+        assert_eq!(pet.training_points(), 0);
+        assert!(!pet.is_call_active());
+        assert_eq!(pet.next_call_at(), None);
+    }
+
+    #[test]
+    fn train_catches_up_first() {
+        let mut pet = dog();
+        // One hour of decay (happiness -5) before the -5 for not calling.
+        assert_eq!(pet.train(T_08 + HOUR, 0), Ok(TrainOutcome::NotCalling));
+        assert_eq!(pet.happiness(), pts(90));
+        assert_eq!(pet.last_simulated(), T_08 + HOUR);
+    }
+
+    #[test]
+    fn train_after_a_call_expires_is_not_calling() {
+        let mut pet = seeded(7);
+        advance_until_call(&mut pet);
+        let expires = pet.call_expires_at().unwrap();
+        pet.advance_to(expires, 0);
+        assert!(!pet.is_call_active());
+        let happiness = pet.happiness();
+        assert_eq!(pet.train(expires, 0), Ok(TrainOutcome::NotCalling));
+        assert_eq!(pet.happiness(), happiness - 5 * STAT_SCALE);
+        assert_eq!(pet.training_points(), 0);
+    }
+
+    #[test]
+    fn train_is_refused_asleep_rehomed_or_with_the_sitter() {
+        let mut pet = Pet::new(DOG, T_08 + 14 * HOUR); // 22:00
+        assert_eq!(pet.train(T_08 + 14 * HOUR, 0), Err(Refusal::Asleep));
+        assert_eq!(pet.happiness(), MAX_STAT);
+        assert_eq!(pet.training_points(), 0);
+
+        let mut pet = dog();
+        pet.rehomed = true;
+        assert_eq!(pet.train(T_08, 0), Err(Refusal::Rehomed));
+        assert_eq!(pet.training_points(), 0);
+
+        let mut pet = dog();
+        assert_eq!(pet.start_sitter(T_08, 0), Ok(()));
+        assert_eq!(pet.train(T_08 + HOUR, 0), Err(Refusal::SitterActive));
+        assert_eq!(pet.happiness(), MAX_STAT);
+        assert_eq!(pet.training_points(), 0);
+    }
+
+    #[test]
+    fn train_sick_but_awake_is_not_calling_not_refused() {
+        let mut pet = dog();
+        pet.health = pts(49);
+        pet.happiness = pts(50);
+        assert_eq!(pet.train(T_08, 0), Ok(TrainOutcome::NotCalling));
+        assert_eq!(pet.happiness(), pts(45));
+        assert_eq!(pet.health(), pts(49));
+        assert!(!pet.is_rehomed());
+        assert_eq!(pet.training_points(), 0);
+    }
+
+    #[test]
+    fn train_not_calling_clamps_happiness_at_zero_from_below_five() {
+        let mut pet = dog();
+        pet.happiness = pts(4); // below the -5, so the clamp binds
+        pet.health = pts(70);
+        assert_eq!(pet.train(T_08, 0), Ok(TrainOutcome::NotCalling));
+        assert_eq!(pet.happiness(), MIN_STAT);
+        assert_eq!(pet.health(), pts(70));
     }
 }
