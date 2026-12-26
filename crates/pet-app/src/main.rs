@@ -85,6 +85,13 @@ const SAVE_INTERVAL_SECS: f64 = 60.0;
 /// How long the eat animation plays after a successful Feed.
 const EAT_DURATION_SECS: f64 = 1.5;
 
+/// How long the confused animation plays after a not-calling Train.
+const CONFUSED_DURATION_SECS: f64 = 1.5;
+
+/// How often a trained pet sits when otherwise idle, and how long it sits.
+const SIT_INTERVAL_SECS: f64 = 10.0;
+const SIT_DURATION_SECS: f64 = 2.0;
+
 /// How long a one-line refusal message stays on screen.
 const FEEDBACK_DURATION_SECS: f64 = 3.0;
 
@@ -231,8 +238,27 @@ async fn main() {
         include_str!("../../../assets/dog/sitter.sprite"),
         &palette,
     );
+    let calling_frames = load_sprite_frames(
+        "assets/dog/calling.sprite",
+        include_str!("../../../assets/dog/calling.sprite"),
+        &palette,
+    );
+    let confused_frames = load_sprite_frames(
+        "assets/dog/confused.sprite",
+        include_str!("../../../assets/dog/confused.sprite"),
+        &palette,
+    );
+    let sit_frames = load_sprite_frames(
+        "assets/dog/sit.sprite",
+        include_str!("../../../assets/dog/sit.sprite"),
+        &palette,
+    );
     // Eat animation runs until this `get_time()`; 0.0 means it is not playing.
     let mut eating_until: f64 = 0.0;
+    // Confused animation runs until this `get_time()`; 0.0 means not playing.
+    let mut confused_until: f64 = 0.0;
+    // Next `get_time()` at which the sit window opens (UI timer only).
+    let mut next_sit_at: f64 = get_time() + SIT_INTERVAL_SECS;
     // One-line refusal feedback and when it expires; None means none showing.
     let mut feedback: Option<(String, f64)> = None;
     // Whether the "start pet sitter?" confirmation is open. While open, the
@@ -300,9 +326,12 @@ async fn main() {
             // Sitter request: while active, end immediately with no
             // confirmation; otherwise only open the confirmation.
             let mut sitter_requested = false;
+            let mut train_requested = false;
             let mut pressed = None;
             if is_key_pressed(KeyCode::S) {
                 sitter_requested = true;
+            } else if is_key_pressed(KeyCode::T) {
+                train_requested = true;
             } else if is_key_pressed(KeyCode::F) {
                 pressed = Some(ui::Button::Feed);
             } else if is_key_pressed(KeyCode::P) {
@@ -321,6 +350,14 @@ async fn main() {
                     mouse_y,
                 ) {
                     sitter_requested = true;
+                } else if ui::train_button_at_screen(
+                    scale,
+                    layout.origin_x,
+                    layout.origin_y,
+                    mouse_x,
+                    mouse_y,
+                ) {
+                    train_requested = true;
                 } else {
                     pressed = ui::button_at_screen(
                         scale,
@@ -343,6 +380,24 @@ async fn main() {
                 } else {
                     confirm_sitter = true;
                 }
+            } else if train_requested {
+                match pet.train(now, offset) {
+                    Ok(pet_core::TrainOutcome::AnsweredCall) => {}
+                    Ok(pet_core::TrainOutcome::NotCalling) => {
+                        confused_until = get_time() + CONFUSED_DURATION_SECS;
+                        feedback = Some((
+                            ui::NOT_CALLING_HINT.to_owned(),
+                            get_time() + FEEDBACK_DURATION_SECS,
+                        ));
+                    }
+                    Err(refusal) => {
+                        feedback = Some((
+                            format!("Refused: {refusal}"),
+                            get_time() + FEEDBACK_DURATION_SECS,
+                        ));
+                    }
+                }
+                persist(&mut pet, now, offset, save_blocked, &mut last_save_at);
             } else if let Some(button) = pressed {
                 match do_action(&mut pet, button, now, offset) {
                     Ok(()) => {
@@ -407,10 +462,27 @@ async fn main() {
 
         // Centred in virtual-canvas coordinates: (160 - 24) / 2, (144 - 24) / 2.
         // `select_animation` applies the priority from SPEC section 6
-        // (rehomed > sitter > asleep > eating > sick > idle); calling,
-        // confused and sit come in M5.
-        let eating = get_time() < eating_until;
-        let animation = ui::select_animation(ui::animation_state_for(&pet, now, offset, eating));
+        // (rehomed > sitter > asleep > calling > eating > sick > confused
+        // > sit > idle). Sit is gated by its UI timer below and by the
+        // training-point threshold; higher-priority states still win.
+        let now_secs = get_time();
+        if now_secs >= next_sit_at + SIT_DURATION_SECS {
+            next_sit_at = now_secs + SIT_INTERVAL_SECS;
+        }
+        let eating = now_secs < eating_until;
+        let confused = now_secs < confused_until;
+        let sitting = ui::can_sit(pet.training_points())
+            && now_secs >= next_sit_at
+            && now_secs < next_sit_at + SIT_DURATION_SECS;
+        let animation = ui::select_animation(ui::animation_state_for(
+            &pet,
+            now,
+            offset,
+            eating,
+            pet.is_call_active(),
+            confused,
+            sitting,
+        ));
         let frames = match animation {
             ui::Animation::Idle => &idle_frames,
             ui::Animation::Eat => &eat_frames,
@@ -418,6 +490,9 @@ async fn main() {
             ui::Animation::Sick => &sick_frames,
             ui::Animation::Rehomed => &rehomed_frames,
             ui::Animation::Sitter => &sitter_frames,
+            ui::Animation::Calling => &calling_frames,
+            ui::Animation::Confused => &confused_frames,
+            ui::Animation::Sit => &sit_frames,
         };
         let frame = &frames[(get_time() / FRAME_DURATION) as usize % frames.len()];
         draw_texture_ex(
@@ -431,8 +506,17 @@ async fn main() {
             },
         );
 
-        // One-line refusal feedback above the pet, below the stat bars.
-        if let Some((text, until)) = &feedback {
+        // Call prompt above the pet, below the stat bars; otherwise
+        // one-line refusal / not-calling feedback.
+        if pet.is_call_active() {
+            draw_text(
+                ui::CALL_PROMPT,
+                layout.origin_x + 4.0 * scale,
+                layout.origin_y + 54.0 * scale,
+                8.0 * scale,
+                FEEDBACK_COLOR,
+            );
+        } else if let Some((text, until)) = &feedback {
             if get_time() >= *until {
                 feedback = None;
             } else {
@@ -491,6 +575,32 @@ async fn main() {
             ui::sitter_button_label(pet.is_sitter_active()),
             x + 8.0 * scale,
             y + (sitter_rect.height - 4.0) * scale,
+            8.0 * scale,
+            TEXT_COLOR,
+        );
+        // Train button, right of the pet-sitter button in the same row.
+        let train_rect = ui::train_button_rect();
+        let x = layout.origin_x + train_rect.x * scale;
+        let y = layout.origin_y + train_rect.y * scale;
+        draw_rectangle(
+            x,
+            y,
+            train_rect.width * scale,
+            train_rect.height * scale,
+            BUTTON_COLOR,
+        );
+        draw_rectangle_lines(
+            x,
+            y,
+            train_rect.width * scale,
+            train_rect.height * scale,
+            1.0 * scale,
+            BUTTON_BORDER_COLOR,
+        );
+        draw_text(
+            ui::train_button_label(),
+            x + 8.0 * scale,
+            y + (train_rect.height - 4.0) * scale,
             8.0 * scale,
             TEXT_COLOR,
         );

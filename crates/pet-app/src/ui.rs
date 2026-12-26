@@ -76,8 +76,11 @@ pub struct AnimationState {
     pub rehomed: bool,
     pub sitter: bool,
     pub asleep: bool,
+    pub calling: bool,
     pub eating: bool,
     pub sick: bool,
+    pub confused: bool,
+    pub sitting: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,9 +91,13 @@ pub enum Animation {
     Sick,
     Rehomed,
     Sitter,
+    Calling,
+    Confused,
+    Sit,
 }
 
-/// Priority, highest first: rehomed > sitter > asleep > eating > sick > idle.
+/// Priority, highest first: rehomed > sitter > asleep > calling > eating >
+/// sick > confused > sit > idle.
 pub fn select_animation(state: AnimationState) -> Animation {
     if state.rehomed {
         Animation::Rehomed
@@ -98,13 +105,26 @@ pub fn select_animation(state: AnimationState) -> Animation {
         Animation::Sitter
     } else if state.asleep {
         Animation::Sleep
+    } else if state.calling {
+        Animation::Calling
     } else if state.eating {
         Animation::Eat
     } else if state.sick {
         Animation::Sick
+    } else if state.confused {
+        Animation::Confused
+    } else if state.sitting {
+        Animation::Sit
     } else {
         Animation::Idle
     }
+}
+
+/// Training points needed before the pet learns to sit.
+pub const SIT_MIN_TRAINING_POINTS: u32 = 3;
+
+pub fn can_sit(training_points: u32) -> bool {
+    training_points >= SIT_MIN_TRAINING_POINTS
 }
 
 pub fn animation_state_for(
@@ -112,15 +132,26 @@ pub fn animation_state_for(
     now: i64,
     utc_offset_seconds: i32,
     eating: bool,
+    calling: bool,
+    confused: bool,
+    sitting: bool,
 ) -> AnimationState {
     AnimationState {
         rehomed: pet.is_rehomed(),
         sitter: pet.is_sitter_active(),
         asleep: Pet::is_asleep_at(now, utc_offset_seconds),
+        calling,
         eating,
         sick: pet.is_sick(),
+        confused,
+        sitting,
     }
 }
+
+/// Prompt shown while a call is active.
+pub const CALL_PROMPT: &str = "Calling! Press T or Train.";
+/// One-line hint shown when Train is used while the pet is not calling.
+pub const NOT_CALLING_HINT: &str = "Not calling - try Train when the pet calls.";
 
 pub const BUTTON_WIDTH: f32 = 74.0;
 pub const BUTTON_HEIGHT: f32 = 16.0;
@@ -196,11 +227,16 @@ pub fn button_at_screen(
 
 pub const SITTER_BUTTON_X: f32 = 4.0;
 pub const SITTER_BUTTON_Y: f32 = 90.0;
-pub const SITTER_BUTTON_WIDTH: f32 = 152.0;
+pub const SITTER_BUTTON_WIDTH: f32 = 74.0;
 pub const SITTER_BUTTON_HEIGHT: f32 = 14.0;
+pub const TRAIN_BUTTON_X: f32 = 82.0;
+pub const TRAIN_BUTTON_Y: f32 = 90.0;
+pub const TRAIN_BUTTON_WIDTH: f32 = 74.0;
+pub const TRAIN_BUTTON_HEIGHT: f32 = 14.0;
 
-/// The pet-sitter button, in the gap between the ground and the care
-/// buttons. Its label depends on whether sitter mode is active.
+/// The pet-sitter button, on the left of the row in the gap between the
+/// ground and the care buttons. The Train button sits on its right. Its
+/// label depends on whether sitter mode is active.
 pub fn sitter_button_rect() -> Rect {
     Rect {
         x: SITTER_BUTTON_X,
@@ -208,6 +244,35 @@ pub fn sitter_button_rect() -> Rect {
         width: SITTER_BUTTON_WIDTH,
         height: SITTER_BUTTON_HEIGHT,
     }
+}
+
+/// The Train button, on the right of the sitter row.
+pub fn train_button_rect() -> Rect {
+    Rect {
+        x: TRAIN_BUTTON_X,
+        y: TRAIN_BUTTON_Y,
+        width: TRAIN_BUTTON_WIDTH,
+        height: TRAIN_BUTTON_HEIGHT,
+    }
+}
+
+pub fn train_button_label() -> &'static str {
+    "Train"
+}
+
+pub fn train_button_at(x: f32, y: f32) -> bool {
+    train_button_rect().contains(x, y)
+}
+
+pub fn train_button_at_screen(
+    scale: f32,
+    origin_x: f32,
+    origin_y: f32,
+    screen_x: f32,
+    screen_y: f32,
+) -> bool {
+    to_virtual(scale, origin_x, origin_y, screen_x, screen_y)
+        .is_some_and(|(x, y)| train_button_at(x, y))
 }
 
 pub fn sitter_button_label(sitter_active: bool) -> &'static str {
@@ -299,19 +364,26 @@ mod tests {
     const T_08: i64 = 1_767_254_400;
     const HOUR: i64 = 3600;
 
+    #[allow(clippy::too_many_arguments)]
     fn state(
         rehomed: bool,
         sitter: bool,
         asleep: bool,
+        calling: bool,
         eating: bool,
         sick: bool,
+        confused: bool,
+        sitting: bool,
     ) -> AnimationState {
         AnimationState {
             rehomed,
             sitter,
             asleep,
+            calling,
             eating,
             sick,
+            confused,
+            sitting,
         }
     }
 
@@ -352,58 +424,147 @@ mod tests {
     }
 
     #[test]
-    fn animation_priority_is_rehomed_sitter_asleep_eating_sick_idle() {
+    fn animation_priority_is_full_spec_order() {
+        // Each flag in turn, alone, selects its own animation.
         assert_eq!(
-            select_animation(state(false, false, false, false, false)),
+            select_animation(state(
+                false, false, false, false, false, false, false, false
+            )),
             Animation::Idle
         );
         assert_eq!(
-            select_animation(state(false, false, false, false, true)),
+            select_animation(state(false, false, false, false, false, false, false, true)),
+            Animation::Sit
+        );
+        assert_eq!(
+            select_animation(state(false, false, false, false, false, false, true, true)),
+            Animation::Confused
+        );
+        assert_eq!(
+            select_animation(state(false, false, false, false, false, true, true, true)),
             Animation::Sick
         );
         assert_eq!(
-            select_animation(state(false, false, false, true, true)),
+            select_animation(state(false, false, false, false, true, true, true, true)),
             Animation::Eat
         );
         assert_eq!(
-            select_animation(state(false, false, true, true, true)),
+            select_animation(state(false, false, false, true, true, true, true, true)),
+            Animation::Calling
+        );
+        assert_eq!(
+            select_animation(state(false, false, true, true, true, true, true, true)),
             Animation::Sleep
         );
         assert_eq!(
-            select_animation(state(false, true, true, true, true)),
+            select_animation(state(false, true, true, true, true, true, true, true)),
             Animation::Sitter
         );
         assert_eq!(
-            select_animation(state(true, true, true, true, true)),
+            select_animation(state(true, true, true, true, true, true, true, true)),
             Animation::Rehomed
         );
+        // Confused beats sit, but not sick; sit beats only idle.
+        assert_eq!(
+            select_animation(state(false, false, false, false, false, true, true, true)),
+            Animation::Sick
+        );
+        assert_eq!(
+            select_animation(state(false, false, false, true, false, true, true, true)),
+            Animation::Calling
+        );
+    }
+
+    #[test]
+    fn sit_requires_three_training_points_and_prompts_mention_train() {
+        assert!(!can_sit(0));
+        assert!(!can_sit(SIT_MIN_TRAINING_POINTS - 1));
+        assert!(can_sit(SIT_MIN_TRAINING_POINTS));
+        assert!(can_sit(SIT_MIN_TRAINING_POINTS + 1));
+        assert!(CALL_PROMPT.contains("Train"));
+        assert!(NOT_CALLING_HINT.starts_with("Not calling"));
     }
 
     #[test]
     fn animation_state_for_derives_from_the_pet_and_clock() {
         let pet = Pet::new(DOG, T_08);
         assert_eq!(
-            select_animation(animation_state_for(&pet, T_08, 0, false)),
+            select_animation(animation_state_for(
+                &pet, T_08, 0, false, false, false, false
+            )),
             Animation::Idle
         );
         assert_eq!(
-            select_animation(animation_state_for(&pet, T_08 + 14 * HOUR, 0, false)),
+            select_animation(animation_state_for(
+                &pet,
+                T_08 + 14 * HOUR,
+                0,
+                false,
+                false,
+                false,
+                false
+            )),
             Animation::Sleep
         );
         assert_eq!(
-            select_animation(animation_state_for(&pet, T_08, 0, true)),
+            select_animation(animation_state_for(
+                &pet, T_08, 0, true, false, false, false
+            )),
             Animation::Eat
+        );
+        assert_eq!(
+            select_animation(animation_state_for(
+                &pet, T_08, 0, false, true, false, false
+            )),
+            Animation::Calling
+        );
+        assert_eq!(
+            select_animation(animation_state_for(
+                &pet, T_08, 0, false, false, true, false
+            )),
+            Animation::Confused
+        );
+        assert_eq!(
+            select_animation(animation_state_for(
+                &pet, T_08, 0, false, false, false, true
+            )),
+            Animation::Sit
+        );
+        // Calling beats eating/sick/confused/sit; confused beats sit.
+        assert_eq!(
+            select_animation(animation_state_for(&pet, T_08, 0, true, true, true, true)),
+            Animation::Calling
+        );
+        assert_eq!(
+            select_animation(animation_state_for(&pet, T_08, 0, false, false, true, true)),
+            Animation::Confused
         );
 
         let mut sick = Pet::new(DOG, T_08);
         sick.advance_to(T_08 + 48 * HOUR, 0);
         assert!(sick.is_sick() && Pet::is_awake_at(T_08 + 48 * HOUR, 0));
         assert_eq!(
-            select_animation(animation_state_for(&sick, T_08 + 48 * HOUR, 0, false)),
+            select_animation(animation_state_for(
+                &sick,
+                T_08 + 48 * HOUR,
+                0,
+                false,
+                false,
+                false,
+                false
+            )),
             Animation::Sick
         );
         assert_eq!(
-            select_animation(animation_state_for(&sick, T_08 + 48 * HOUR, 0, true)),
+            select_animation(animation_state_for(
+                &sick,
+                T_08 + 48 * HOUR,
+                0,
+                true,
+                false,
+                false,
+                false
+            )),
             Animation::Eat
         );
 
@@ -414,7 +575,10 @@ mod tests {
                 &with_sitter,
                 T_08 + 14 * HOUR,
                 0,
-                false
+                false,
+                false,
+                false,
+                false,
             )),
             Animation::Sitter
         );
@@ -423,7 +587,15 @@ mod tests {
         rehomed.advance_to(T_08 + 72 * HOUR, 0);
         assert!(rehomed.is_rehomed());
         assert_eq!(
-            select_animation(animation_state_for(&rehomed, T_08 + 72 * HOUR, 0, false)),
+            select_animation(animation_state_for(
+                &rehomed,
+                T_08 + 72 * HOUR,
+                0,
+                false,
+                false,
+                false,
+                false
+            )),
             Animation::Rehomed
         );
     }
@@ -475,26 +647,60 @@ mod tests {
     }
 
     #[test]
-    fn sitter_button_rect_label_and_hit_testing() {
+    fn sitter_and_train_share_a_row_left_and_right() {
         assert_eq!(
             sitter_button_rect(),
             Rect {
                 x: 4.0,
                 y: 90.0,
-                width: 152.0,
+                width: 74.0,
+                height: 14.0,
+            }
+        );
+        assert_eq!(
+            train_button_rect(),
+            Rect {
+                x: 82.0,
+                y: 90.0,
+                width: 74.0,
                 height: 14.0,
             }
         );
         assert_eq!(sitter_button_label(false), "Pet sitter");
         assert_eq!(sitter_button_label(true), "I'm home");
-        assert!(sitter_button_at(80.0, 97.0));
+        assert_eq!(train_button_label(), "Train");
+        for rect in [sitter_button_rect(), train_button_rect()] {
+            assert!(
+                rect.x >= 0.0
+                    && rect.y >= 0.0
+                    && rect.x + rect.width <= CANVAS_WIDTH
+                    && rect.y + rect.height <= CANVAS_HEIGHT
+            );
+        }
+        // The two rects meet the same row without overlapping or touching.
+        assert_eq!(sitter_button_rect().y, train_button_rect().y);
+        assert_eq!(sitter_button_rect().height, train_button_rect().height);
+        assert!(sitter_button_rect().x + sitter_button_rect().width < train_button_rect().x);
+        // Hit-testing: centres and half-open edges.
+        assert!(sitter_button_at(41.0, 97.0));
         assert!(sitter_button_at(4.0, 90.0));
-        assert!(!sitter_button_at(156.0, 97.0));
-        assert!(!sitter_button_at(80.0, 104.0));
-        // After a resize, the same virtual point is found on screen.
-        assert!(sitter_button_at_screen(4.0, 80.0, 12.0, 400.0, 400.0));
+        assert!(!sitter_button_at(78.0, 97.0));
+        assert!(!sitter_button_at(80.0, 97.0));
+        assert!(!sitter_button_at(41.0, 104.0));
+        assert!(train_button_at(119.0, 97.0));
+        assert!(train_button_at(82.0, 90.0));
+        assert!(!train_button_at(156.0, 97.0));
+        assert!(!train_button_at(80.0, 97.0));
+        assert!(!train_button_at(119.0, 104.0));
+        // After a resize, the same virtual points are found on screen.
+        assert!(sitter_button_at_screen(4.0, 80.0, 12.0, 244.0, 400.0));
+        assert!(train_button_at_screen(4.0, 80.0, 12.0, 556.0, 400.0));
+        assert!(!sitter_button_at_screen(4.0, 80.0, 12.0, 556.0, 400.0));
+        assert!(!train_button_at_screen(4.0, 80.0, 12.0, 244.0, 400.0));
         assert!(!sitter_button_at_screen(4.0, 80.0, 12.0, 400.0, 428.0));
+        assert!(!train_button_at_screen(4.0, 80.0, 12.0, 400.0, 428.0));
         assert!(!sitter_button_at_screen(4.0, 0.0, 0.0, 0.0, 0.0));
+        assert!(!train_button_at_screen(4.0, 0.0, 0.0, 0.0, 0.0));
     }
 
     #[test]
