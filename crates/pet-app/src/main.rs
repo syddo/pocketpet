@@ -1,4 +1,7 @@
 mod storage;
+// M4 step 2: pure UI helpers, not yet wired into drawing/input (step 3).
+#[allow(dead_code)]
+mod ui;
 
 use macroquad::prelude::*;
 use pet_art::{Palette, Sprite};
