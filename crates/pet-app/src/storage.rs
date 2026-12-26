@@ -10,7 +10,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::Local;
 use pet_core::{deserialize_pet, serialize_pet, Pet, DOG};
 
-/// File name inside the OS app-data folder.
+/// File name inside the OS app-data folder. Debug builds use a separate
+/// file so fast-forward never touches the real save.
+#[cfg(debug_assertions)]
+pub const SAVE_FILE_NAME: &str = "pocket-pet-debug.json";
+#[cfg(not(debug_assertions))]
 pub const SAVE_FILE_NAME: &str = "pocket-pet.json";
 
 /// The OS app-data folder for this app, via `directories`.

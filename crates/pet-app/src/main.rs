@@ -82,6 +82,67 @@ fn frame_to_texture(frame: &pet_art::Frame, palette: &Palette) -> Texture2D {
 /// Seconds between periodic saves (SPEC section 4).
 const SAVE_INTERVAL_SECS: f64 = 60.0;
 
+/// Debug-only fast-forward rate: 1 real second advances the simulation by
+/// 3600 simulated seconds, i.e. 1 hour. Compiled out of release builds.
+#[cfg(debug_assertions)]
+const DEBUG_FAST_FORWARD_RATE: f64 = 3600.0;
+/// Debug-clock rate while fast-forward is off: simulation follows real time.
+#[cfg(debug_assertions)]
+const DEBUG_NORMAL_RATE: f64 = 1.0;
+
+/// Debug-only virtual clock, used instead of the real clock so fast-forward
+/// can run the simulation at `DEBUG_FAST_FORWARD_RATE`.
+///
+/// It is anchored at a `(real time, virtual time)` pair and advances
+/// monotonically: toggling fast-forward re-anchors at the current virtual
+/// time, so turning it off continues at 1x from there instead of snapping
+/// back to the real clock (which would rewind `last_simulated` and
+/// re-simulate minutes that already decayed the stats). `get_time()` is the
+/// real-time source; the pair it is fed here is the only clock reading.
+#[cfg(debug_assertions)]
+#[derive(Debug, PartialEq)]
+struct DebugClock {
+    /// Virtual (simulated) time at `anchor_real`.
+    anchor_virtual: i64,
+    /// `get_time()` value at which `anchor_virtual` was sampled.
+    anchor_real: f64,
+    /// Simulated seconds per real second.
+    rate: f64,
+}
+
+#[cfg(debug_assertions)]
+impl DebugClock {
+    fn new(now: i64, real_time: f64) -> Self {
+        Self {
+            anchor_virtual: now,
+            anchor_real: real_time,
+            rate: DEBUG_NORMAL_RATE,
+        }
+    }
+
+    /// Simulated time at `real_time`, never before `anchor_virtual`.
+    fn now(&self, real_time: f64) -> i64 {
+        let elapsed = (real_time - self.anchor_real).max(0.0);
+        self.anchor_virtual + (elapsed * self.rate) as i64
+    }
+
+    fn is_fast_forward(&self) -> bool {
+        self.rate == DEBUG_FAST_FORWARD_RATE
+    }
+
+    /// Switch between 1x and fast-forward, re-anchoring at the virtual
+    /// time reached so far so the clock never moves backwards.
+    fn toggle(&mut self, real_time: f64) {
+        self.anchor_virtual = self.now(real_time);
+        self.anchor_real = real_time;
+        self.rate = if self.is_fast_forward() {
+            DEBUG_NORMAL_RATE
+        } else {
+            DEBUG_FAST_FORWARD_RATE
+        };
+    }
+}
+
 /// How long the eat animation plays after a successful Feed.
 const EAT_DURATION_SECS: f64 = 1.5;
 
@@ -202,6 +263,10 @@ async fn main() {
     let mut message = outcome.message;
     let save_blocked = outcome.save_blocked;
     let mut last_save_at = get_time();
+    // Debug only: F1 toggles fast-forward (1 second = 1 hour). Release
+    // builds use the real clock below and have no `DebugClock` at all.
+    #[cfg(debug_assertions)]
+    let mut debug_clock = DebugClock::new(now, get_time());
 
     let palette = Palette::parse(
         "assets/palette.txt",
@@ -266,7 +331,21 @@ async fn main() {
     let mut confirm_sitter = false;
 
     loop {
-        let (now, offset) = now_unix_and_offset();
+        // Debug builds drive the pet from the virtual debug clock (F1
+        // toggles fast-forward); release builds use the real clock.
+        let (now, offset) = {
+            #[cfg(debug_assertions)]
+            {
+                if is_key_pressed(KeyCode::F1) {
+                    debug_clock.toggle(get_time());
+                }
+                (debug_clock.now(get_time()), now_unix_and_offset().1)
+            }
+            #[cfg(not(debug_assertions))]
+            {
+                now_unix_and_offset()
+            }
+        };
         pet.advance_to(now, offset);
         let layout = canvas_layout(screen_width(), screen_height());
         let scale = layout.scale as f32;
@@ -528,6 +607,18 @@ async fn main() {
                     FEEDBACK_COLOR,
                 );
             }
+        }
+
+        // Debug-only fast-forward indicator (absent from release builds).
+        #[cfg(debug_assertions)]
+        if debug_clock.is_fast_forward() {
+            draw_text(
+                "FF: 1s = 1h",
+                layout.origin_x + 4.0 * scale,
+                layout.origin_y + 44.0 * scale,
+                8.0 * scale,
+                FEEDBACK_COLOR,
+            );
         }
 
         // Care buttons at the bottom.
@@ -818,5 +909,41 @@ mod tests {
         // bottom edge is DOG_Y + lowest_row + 1: exactly where the ground starts.
         assert_eq!(GROUND_Y, DOG_Y + lowest_row as f32 + 1.0);
         assert_eq!(GROUND_Y + GROUND_HEIGHT, 88.0);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_clock_starts_at_1x_and_fast_forward_is_one_hour_per_second() {
+        assert_eq!(DEBUG_FAST_FORWARD_RATE, 3600.0);
+        let mut clock = DebugClock::new(1_000, 10.0);
+        assert!(!clock.is_fast_forward());
+        assert_eq!(clock.now(10.0), 1_000);
+        assert_eq!(clock.now(11.0), 1_001);
+        clock.toggle(11.0);
+        assert!(clock.is_fast_forward());
+        // One real second after toggling, one simulated hour has passed.
+        assert_eq!(clock.now(12.0), 1_001 + 3600);
+        assert_eq!(clock.now(11.5), 1_001 + 1800);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_clock_toggle_off_continues_at_1x_from_fast_forwarded_time() {
+        let mut clock = DebugClock::new(1_000, 10.0);
+        clock.toggle(10.0);
+        assert_eq!(clock.now(12.0), 1_000 + 2 * 3600);
+        clock.toggle(12.0);
+        assert!(!clock.is_fast_forward());
+        // No snap back to real time: it keeps going from the virtual time
+        // reached, at 1x, so `advance_to` never sees a backwards jump.
+        assert_eq!(clock.now(13.0), 1_000 + 2 * 3600 + 1);
+        assert_eq!(clock.now(12.0), 1_000 + 2 * 3600);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_clock_never_moves_backwards_on_a_stale_real_time() {
+        let clock = DebugClock::new(1_000, 10.0);
+        assert_eq!(clock.now(9.0), 1_000);
     }
 }
