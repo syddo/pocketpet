@@ -73,7 +73,14 @@ pub struct Pet {
     happiness: i32,
     cleanliness: i32,
     health: i32,
-    rehomed: bool,
+    /// Unix seconds, floored to the whole minute, when the pet was
+    /// welcomed; `None` only for pets migrated from a version 1 or 2
+    /// save, whose arrival time was never stored.
+    arrived_at: Option<i64>,
+    /// Unix seconds at which health dropped to 0 (`step_start + 60` of
+    /// that minute step). `Some` iff the pet is rehomed; set once and
+    /// never moved afterwards.
+    rehomed_at: Option<i64>,
     /// Unix seconds, as passed in by the caller, when the sitter started.
     sitter_started_at: Option<i64>,
     /// Unix seconds. Always advanced by whole 1-minute steps only, so
@@ -101,7 +108,8 @@ pub(crate) struct SavedPet {
     pub(crate) happiness: i32,
     pub(crate) cleanliness: i32,
     pub(crate) health: i32,
-    pub(crate) rehomed: bool,
+    pub(crate) arrived_at: Option<i64>,
+    pub(crate) rehomed_at: Option<i64>,
     pub(crate) sitter_started_at: Option<i64>,
     pub(crate) last_simulated: i64,
     pub(crate) training_points: u32,
@@ -124,16 +132,18 @@ impl Pet {
     }
 
     fn with_seed(species: Species, now: i64, seed: u64) -> Self {
+        // Floor to the whole minute: the first step starts here.
+        let floored = now - now.rem_euclid(60);
         Self {
             species,
             fullness: MAX_STAT,
             happiness: MAX_STAT,
             cleanliness: MAX_STAT,
             health: MAX_STAT,
-            rehomed: false,
+            arrived_at: Some(floored),
+            rehomed_at: None,
             sitter_started_at: None,
-            // Floor to the whole minute: the first step starts here.
-            last_simulated: now - now.rem_euclid(60),
+            last_simulated: floored,
             training_points: 0,
             call_expires_at: None,
             next_call_at: None,
@@ -159,7 +169,8 @@ impl Pet {
             happiness: parts.happiness,
             cleanliness: parts.cleanliness,
             health: parts.health,
-            rehomed: parts.rehomed,
+            arrived_at: parts.arrived_at,
+            rehomed_at: parts.rehomed_at,
             sitter_started_at: parts.sitter_started_at,
             last_simulated: parts.last_simulated,
             training_points: parts.training_points,
@@ -193,7 +204,15 @@ impl Pet {
     }
 
     pub fn is_rehomed(&self) -> bool {
-        self.rehomed
+        self.rehomed_at.is_some()
+    }
+
+    pub fn arrived_at(&self) -> Option<i64> {
+        self.arrived_at
+    }
+
+    pub fn rehomed_at(&self) -> Option<i64> {
+        self.rehomed_at
     }
 
     pub fn last_simulated(&self) -> i64 {
@@ -309,7 +328,7 @@ impl Pet {
     }
 
     fn step_minute(&mut self, step_start: i64, utc_offset_seconds: i32) {
-        if self.rehomed {
+        if self.is_rehomed() {
             return;
         }
         let mut resumed = false;
@@ -371,7 +390,12 @@ impl Pet {
         }
         self.health = clamp_stat(self.health + health_delta);
         if self.health == MIN_STAT {
-            self.rehomed = true;
+            // Set once, at the end of the minute step that dropped
+            // health to 0; the early return above keeps later steps
+            // from ever moving it.
+            if self.rehomed_at.is_none() {
+                self.rehomed_at = Some(step_start.saturating_add(60));
+            }
             self.call_expires_at = None;
             self.next_call_at = None;
             return;
@@ -415,7 +439,7 @@ impl Pet {
     /// Draw a call for the current third on the first awake step that
     /// needs one (no draw at load, midnight or in a special path).
     fn draw_lazy(&mut self, step_start: i64, utc_offset_seconds: i32) {
-        if self.rehomed
+        if self.is_rehomed()
             || self.sitter_started_at.is_some()
             || self.call_expires_at.is_some()
             || self.next_call_at.is_some()
@@ -433,7 +457,7 @@ impl Pet {
     /// After a missed attempt or a cancelled/expired call, draw the
     /// following third's attempt, if there is one.
     fn draw_next_third(&mut self, step_start: i64, utc_offset_seconds: i32) {
-        if self.rehomed
+        if self.is_rehomed()
             || self.sitter_started_at.is_some()
             || self.call_expires_at.is_some()
             || self.calls_started_today >= MAX_CALLS_PER_DAY
@@ -467,7 +491,7 @@ impl Pet {
     /// Draw on sitter resume: current third if it has not attempted yet,
     /// otherwise the next third (or none).
     fn draw_on_resume(&mut self, reference: i64, utc_offset_seconds: i32) {
-        if self.rehomed
+        if self.is_rehomed()
             || self.sitter_started_at.is_some()
             || self.call_expires_at.is_some()
             || self.next_call_at.is_some()
@@ -491,7 +515,7 @@ impl Pet {
         self.last_attempt_third = day * 3 + idx as i64;
         let eligible = Self::is_awake_at(step_start, utc_offset_seconds)
             && !self.is_sick()
-            && !self.rehomed
+            && !self.is_rehomed()
             && self.sitter_started_at.is_none()
             && self.calls_started_today < MAX_CALLS_PER_DAY
             && self.fullness > 50 * STAT_SCALE
@@ -531,7 +555,7 @@ impl Pet {
     }
 
     fn refuse_if_rehomed_or_sitter(&self) -> Result<(), Refusal> {
-        if self.rehomed {
+        if self.is_rehomed() {
             return Err(Refusal::Rehomed);
         }
         if self.sitter_started_at.is_some() {
@@ -611,7 +635,7 @@ impl Pet {
     /// Catch up first, then refuse when rehomed, already active, or sick.
     pub fn start_sitter(&mut self, now: i64, utc_offset_seconds: i32) -> Result<(), Refusal> {
         self.advance_to(now, utc_offset_seconds);
-        if self.rehomed {
+        if self.is_rehomed() {
             return Err(Refusal::Rehomed);
         }
         if self.sitter_started_at.is_some() {
@@ -721,6 +745,56 @@ mod tests {
         assert!(!pet.is_rehomed());
         assert!(!pet.is_sitter_active());
         assert_eq!(pet.species().id, "dog");
+    }
+
+    #[test]
+    fn new_pet_has_arrived_at_floored_and_no_rehomed_at() {
+        let pet = Pet::new(DOG, T_08 + 30);
+        assert_eq!(pet.arrived_at(), Some(T_08));
+        assert_eq!(pet.rehomed_at(), None);
+        assert!(!pet.is_rehomed());
+
+        // A seeded test pet is welcomed the same way.
+        let pet = seeded(42);
+        assert_eq!(pet.arrived_at(), Some(T_08));
+        assert_eq!(pet.rehomed_at(), None);
+    }
+
+    #[test]
+    fn rehomed_at_is_set_once_at_the_health_zero_step_and_frozen() {
+        let mut pet = dog();
+        pet.fullness = MIN_STAT;
+        pet.cleanliness = MIN_STAT;
+        pet.health = 2;
+        assert_eq!(pet.rehomed_at(), None);
+        pet.advance_to(T_08 + 60, 0);
+        assert_eq!(pet.health(), MIN_STAT);
+        assert!(pet.is_rehomed());
+        // `step_start + 60` of the step that dropped health to 0.
+        assert_eq!(pet.rehomed_at(), Some(T_08 + 60));
+        assert_eq!(pet.arrived_at(), Some(T_08));
+
+        // Further simulation moves `last_simulated` but never the
+        // timestamp, and never simulates a rehomed pet.
+        pet.advance_to(T_08 + 2 * HOUR, 0);
+        assert_eq!(pet.rehomed_at(), Some(T_08 + 60));
+        assert_eq!(pet.last_simulated(), T_08 + 2 * HOUR);
+        assert_eq!(pet.health(), MIN_STAT);
+    }
+
+    #[test]
+    fn natural_rehoming_sets_rehomed_at_after_arrival_and_keeps_it() {
+        let mut pet = dog();
+        pet.advance_to(T_08 + 65 * HOUR, 0);
+        assert!(!pet.is_rehomed());
+        assert_eq!(pet.rehomed_at(), None);
+        pet.advance_to(T_08 + 72 * HOUR, 0);
+        assert!(pet.is_rehomed());
+        let rehomed_at = pet.rehomed_at().expect("rehomed_at set");
+        assert!(rehomed_at > pet.arrived_at().unwrap());
+        assert!(rehomed_at <= pet.last_simulated());
+        pet.advance_to(T_08 + 72 * HOUR + DAY, 0);
+        assert_eq!(pet.rehomed_at(), Some(rehomed_at));
     }
 
     #[test]
@@ -1032,7 +1106,7 @@ mod tests {
     #[test]
     fn every_action_is_refused_when_rehomed() {
         let mut pet = dog();
-        pet.rehomed = true;
+        pet.rehomed_at = Some(T_08);
         assert_eq!(pet.feed(T_08, 0), Err(Refusal::Rehomed));
         assert_eq!(pet.play(T_08, 0), Err(Refusal::Rehomed));
         assert_eq!(pet.clean(T_08, 0), Err(Refusal::Rehomed));
@@ -1068,7 +1142,7 @@ mod tests {
         assert!(!pet.is_sitter_active());
 
         let mut pet = dog();
-        pet.rehomed = true;
+        pet.rehomed_at = Some(T_08);
         assert_eq!(pet.start_sitter(T_08, 0), Err(Refusal::Rehomed));
         assert!(!pet.is_sitter_active());
 
@@ -1491,7 +1565,7 @@ mod tests {
         assert_eq!(pet.training_points(), 0);
 
         let mut pet = dog();
-        pet.rehomed = true;
+        pet.rehomed_at = Some(T_08);
         assert_eq!(pet.train(T_08, 0), Err(Refusal::Rehomed));
         assert_eq!(pet.training_points(), 0);
 

@@ -41,22 +41,30 @@ times/seeds and never touch the real save.
    already exist in `main.rs`/`ui.rs`; confirm by hand that a call is
    clearly visible, tick the M5 box. Docs-only unless a gap is found.
 
-2. **`pet-core`: stay timestamps.** Add `arrived_at` / `rehomed_at`
-   to `Pet`, `SavedPet`, `from_saved`, and getters; remove the
-   `rehomed` bool everywhere in core, deriving `is_rehomed()` from
-   `rehomed_at.is_some()`; set the timestamps in `Pet::new` / the
-   health-0 step in `step_minute`. Tests: set on creation,
-   `rehomed_at` frozen once set, survives further `advance_to`.
+2. **Stay timestamps + save v3 (merged, one change).** Steps 2 and 3
+   below are done together, in this order: `pet.rs`, then `save.rs`,
+   then tests. They are merged because v3 cannot be written or
+   validated without the new `Pet`/`SavedPet` fields and getters, and
+   removing the `rehomed` bool from `Pet` breaks `save.rs` until v3
+   (and its v1/v2 migrations) replaces it — splitting them would
+   leave an intermediate state that does not compile or cannot round-
+   trip a rehomed pet. The merged step is one commit.
 
-3. **Save v3.** `SAVE_VERSION = 3`; rename current `SaveData` to
-   `SaveDataV2` (preserved, `deny_unknown_fields` as before), add v3
-   `SaveData` with `arrived_at` / `rehomed_at` and **no `rehomed`
-   bool**, validate health 0 ⇔ `rehomed_at.is_some()` and timestamp
-   ordering, migrate v1/v2 as above (commenting the stand-in).
-   Tests: round-trip, v1 and v2 (live and rehomed) load, version 4
-   rejected, inconsistent timestamps rejected.
+   - **`pet-core`: stay timestamps.** Add `arrived_at` / `rehomed_at`
+     to `Pet`, `SavedPet`, `from_saved`, and getters; remove the
+     `rehomed` bool everywhere in core, deriving `is_rehomed()` from
+     `rehomed_at.is_some()`; set the timestamps in `Pet::new` / the
+     health-0 step in `step_minute`. Tests: set on creation,
+     `rehomed_at` frozen once set, survives further `advance_to`.
+   - **Save v3.** `SAVE_VERSION = 3`; rename current `SaveData` to
+     `SaveDataV2` (preserved, `deny_unknown_fields` as before), add
+     v3 `SaveData` with `arrived_at` / `rehomed_at` and **no
+     `rehomed` bool**, validate health 0 ⇔ `rehomed_at.is_some()` and
+     timestamp ordering, migrate v1/v2 as above (commenting the
+     stand-in). Tests: round-trip, v1 and v2 (live and rehomed)
+     load, version 4 rejected, inconsistent timestamps rejected.
 
-4. **Debug-only save file + fast-forward.** First, debug builds use
+3. **Debug-only save file + fast-forward.** First, debug builds use
    a separate save file so fast-forward never touches the real one:
    duplicate `SAVE_FILE_NAME` under `#[cfg(debug_assertions)]`
    (`"pocket-pet-debug.json"`) / `#[cfg(not(debug_assertions))]`
@@ -74,7 +82,7 @@ times/seeds and never touch the real save.
    `last_simulated` while keeping the fast-forwarded stats, so
    **delete `pocket-pet-debug.json` between runs**.
 
-5. **Farewell-card helpers (`pet-app/src/ui.rs`).** Pure, tested:
+4. **Farewell-card helpers (`pet-app/src/ui.rs`).** Pure, tested:
    panel rect, "Welcome a new pet" button rect + hit-testing, and a
    stay-duration formatter: ≥ 24 h → `"3 days, 2 h"` (singular
    `"1 day, 5 h"`; hours omitted when 0); < 24 h → hours and minutes
@@ -84,7 +92,7 @@ times/seeds and never touch the real save.
    at y 108), e.g. x 41, y 68, 78 × 14; a test asserts it overlaps
    none of the care, sitter or Train rects.
 
-6. **Farewell card in `main.rs`.** When `pet.is_rehomed()`
+5. **Farewell card in `main.rs`.** When `pet.is_rehomed()`
    (including after catch-up on load), draw the card panel in the
    middle band with the existing happy `rehomed` sprite, the stay
    duration (omitted when unknown), and only the Welcome button;
@@ -99,7 +107,7 @@ times/seeds and never touch the real save.
    not welcome a new pet, a fresh click does, quit/reopen keeps the
    new pet.
 
-7. **Play through and tune for feel.** Debug build (debug save
+6. **Play through and tune for feel.** Debug build (debug save
    file) + fast-forward: no-care run and cared-for runs. Tune
    `DOG` rates in `species.rs` for feel — e.g. how quickly neglect
    is noticed, how long sick lasts, how forgiving recovery is —

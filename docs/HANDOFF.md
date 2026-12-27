@@ -1,66 +1,44 @@
-# Pocket Pet: Handoff (26 Dec 2026)
+# Handoff: Pocket Pet, M6 (27 Dec 2026)
 
-## Next goal
-Close the last M5 check, then M6 (farewell card and tuning).
+## Read first
+AGENTS.md, docs/SPEC.md (saving, rehoming), docs/M6-PLAN.md, docs/MILESTONES.md
 
-## Project
-- Retro virtual pet in Rust + macroquad 0.4.16, desktop (macOS, Windows, Linux).
-- All code and art by local models. Folder: ~/vibecode/pocket-pet. GitHub over SSH; the model never pushes.
-- "Pocket Pet" is a placeholder name. No licence yet.
-- docs/SPEC.md and docs/MILESTONES.md are the source of truth.
-- Machine: M5 Pro Mac, 48GB.
+## Done
+- M5 complete; last box ticked (`baa06b8`).
+- M6 debug fast-forward (F1, 1 s = 1 h) with separate `pocket-pet-debug.json` (`b56b221`).
+- M6 stay timestamps + save v3, merged into one change. Muse reports fmt, clippy,
+  release build and tests green (25 pet-app, 9 pet-art, 69 pet-core).
 
-## Status
-M5 steps 1 to 5 are committed and ticked (5 of 6 boxes).
+## Check before doing anything else
+The stay timestamps + save v3 change was **not yet committed** at last report.
+Run `git status`.
 
-| Commit | Content |
-|---|---|
-| 0e70efd | PRNG and call scheduling |
-| b7ab969 | Save version 2, version 1 migration |
-| 11699ef | Pet::train |
-| e07d634 | Calling, confused and sit sprites |
-| bf0b6e9 | Train button, T key, priority, prompts |
-| b3845b0 | Docs: M5 boxes, future note, handoff |
+1. Back up the real `pocket-pet.json` (release runs upgrade it to v3, which older builds can't read).
+2. `cargo run --bin pet-app`: debug pet should load, then survive quit and reopen.
+3. Commit:
 
-- fmt, clippy and tests passed at step 5 (reported by Muse).
-- Hand testing looked good so far.
-- Save: ~/Library/Application Support/Pocket-Pet/pocket-pet.json (version 2; stats are 120 units per point).
+        git add docs/M6-PLAN.md crates/pet-core/src/pet.rs crates/pet-core/src/save.rs crates/pet-app/src/storage.rs
+        git commit -m "M6: stay timestamps and save v3"
 
-## Open items
-- [ ] M5 last box: a calling pet is clearly visible, and quit/reopen keeps points and call schedule. Tick it once seen.
-- [ ] Push, and confirm CI is green on all three platforms (macOS was pending before M5).
-- [ ] Sit animation not confirmed by hand unless 3 training points were reached.
-- [ ] Cmd+Q exit save not checked by hand (the 60 s save limits any loss).
-- [ ] Sprites are placeholders. Redoing them with Claude or GPT changes the local-models rule, so update the spec first.
+## Remaining in M6
+Confirm numbering against docs/M6-PLAN.md.
+1. Farewell-card helpers in `ui.rs` (panel, Welcome button, stay duration).
+2. Farewell card in `main.rs`. Check by eye that the button doesn't cover the dog or duration.
+3. Play through with fast-forward and tune within the §3 ranges.
 
-## Later (future enhancements)
-- Spamming Train: consider a cooldown or stronger consequence.
+## Loose ends
+- `pocket-pet.json` is untracked in the repo root: find out if it's the real save,
+  and add `pocket-pet*.json*` to `.gitignore`.
+- Update the plan to say F1 toggle, not hold LeftShift (if not already done).
+- Delete the debug save between fast-forward runs if the pet seems frozen.
+- macOS CI from M4 was still pending when last noted.
+- Later: Train-spam cooldown; redo sprites.
 
-## Milestones
-M0 to M4 done, M5 one check left, **M6 farewell card and tuning (next)**, M7 cat, M8 installers.
-
-## Things to check in Muse's M6 plan
-- Scope matches SPEC and MILESTONES; nothing extra.
-- Existing version 2 saves load as the same dog, and version 1 still loads.
-- Any new saved field means a new save version; old formats stay unchanged.
-- A newer or bad save is backed up, never overwritten.
-- Tuning changes list old value, new value and the SPEC section affected.
-- pet-core reads no clock; tests use fixed seeds and never touch the real save.
-- Rehoming and farewell wording only, no death wording.
+## Commands
+- Test pet: `cargo run --bin pet-app`
+- Real pet: `cargo run --release --bin pet-app`
 
 ## Working with Muse
-- muse-glimmer-1.5:30b-nvfp4, 64k, in opencode. Medium thinking; High only when stuck.
-- Save the approved plan to docs/M6-PLAN.md, then a fresh session per step.
-- One commit per step after fmt, clippy and tests pass, then stop.
-- It may compact mid-step. Let it finish, then check the diff and report.
-- Back up the save before running a build that changes the save format.
-
-## M6 prompt for Muse (fresh session)
-```text
-Read AGENTS.md, docs/SPEC.md and docs/MILESTONES.md. M0 to M5 code is complete. Plan milestone M6 only; implement nothing.
-Split it into small steps, one commit each. State any save format or SPEC changes and how existing saves load.
-Keep the plan short, save it to docs/M6-PLAN.md and wait for my OK.
-```
-
-## For the new chat
-Attach this file and Muse's M6 plan. Describe visuals in words where possible.
+- Use `muse-glimmer-1.5-96k`, thinking **medium**, fresh session per step.
+- Say what to read, what to change, and when to stop. Report without committing.
+- If it compacts: re-read the plan and check `git diff` before continuing.
